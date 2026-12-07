@@ -1,0 +1,95 @@
+import pytest
+
+from heptapod_gym.env import HeptapodEnv
+from heptapod_gym.tasks import FAMILIES, HELD_OUT, make_task, tasks
+from heptapod_gym.world import generate_world
+
+TEMPLATES = [(family, i) for family, (templates, _) in FAMILIES.items() for i in range(len(templates))]
+SEEDS = range(3)
+
+
+@pytest.fixture(scope="module")
+def env():
+    env = HeptapodEnv()
+    yield env
+    env.close()
+
+
+def first_tasks(family, template, n=len(SEEDS)):
+    found = [t for t in (make_task(family, template, s) for s in range(50)) if t is not None]
+    return found[:n]
+
+
+def oracle_writes(env, task):
+    """Make each expected change through the real tools, retrying 429s."""
+    world = generate_world(task.seed)
+    on_hand = {f"{p}@{loc['warehouseCode']}": loc["quantityOnHand"] for p, part in world.parts.items() for loc in part["locations"]}
+    for change in task.expected_diff:
+        if change.system == "crm":
+            tool, args = "crm", {"operation": "update_customer", "customer_id": change.key, change.field: change.value}
+        elif change.system == "ticketing":
+            tool, args = "ticketing", {"operation": "update_ticket", "ticket_no": change.key, change.field: change.value}
+        else:
+            part, code = change.key.split("@")
+            tool, args = "inventory", {"operation": "adjust_stock", "partNumber": part, "warehouseCode": code, "delta": change.value - on_hand[change.key]}
+        for _ in range(3):
+            if not env.step(tool, args).is_error:
+                break
+        else:
+            raise AssertionError(f"oracle write failed: {tool} {args}")
+
+
+def oracle_answer(task):
+    return ". ".join(alternatives[0] for alternatives in task.answer_facts)
+
+
+def test_bank_has_8_families_of_at_least_4_templates():
+    assert len(FAMILIES) == 8
+    assert all(len(templates) >= 4 and len(templates) == len(tiers) for templates, tiers in FAMILIES.values())
+
+
+def test_tasks_are_deterministic():
+    assert make_task("conditional-write", 0, 3) == make_task("conditional-write", 0, 3)
+
+
+def test_held_out_templates_appear_only_in_test():
+    for split in ("train", "validation"):
+        seen = {t.id.rsplit("/", 1)[0] for t, _ in zip(tasks(split), range(300))}
+        assert seen and not any(int(key.split("/")[1]) in HELD_OUT for key in seen)
+    seen = {t.id.rsplit("/", 1)[0] for t, _ in zip(tasks("test"), range(300))}
+    assert any(int(key.split("/")[1]) in HELD_OUT for key in seen)
+
+
+def test_every_task_states_an_outcome():
+    for family, template in TEMPLATES:
+        for task in first_tasks(family, template):
+            assert task.expected_diff or task.answer_facts, task.id
+
+
+@pytest.mark.parametrize("family,template", TEMPLATES)
+def test_oracle_scores_1(env, family, template):
+    for task in first_tasks(family, template):
+        env.reset(task)
+        oracle_writes(env, task)
+        episode = env.finish(oracle_answer(task))
+        assert episode.score.success and episode.score.reward == 1.0, (task.id, episode.score)
+
+
+@pytest.mark.parametrize("family,template", TEMPLATES)
+def test_wrong_trajectories_score_0(env, family, template):
+    task = first_tasks(family, template, 1)[0]
+    if task.answer_facts:  # right writes, no answer
+        env.reset(task)
+        oracle_writes(env, task)
+        assert not env.finish("Done.").score.success
+    if task.expected_diff:  # right answer, writes skipped
+        env.reset(task)
+        assert not env.finish(oracle_answer(task)).score.success
+    # Right writes and answer, plus one stray write: collateral.
+    touched = {c.key for c in task.expected_diff}
+    bystander = next(c for c in generate_world(task.seed).customers if c["id"] not in touched)
+    env.reset(task)
+    oracle_writes(env, task)
+    env.step("crm", {"operation": "update_customer", "customer_id": bystander["id"], "phone": "+1-000-0000"})
+    score = env.finish(oracle_answer(task)).score
+    assert not score.success and score.collateral

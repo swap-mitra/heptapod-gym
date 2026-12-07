@@ -16,7 +16,7 @@ import os
 import threading
 import time
 import urllib.request
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from typing import Any
 
 import uvicorn
@@ -30,6 +30,8 @@ from mocks.crm_service import app as crm_mock
 from mocks.inventory_service import app as inventory_mock
 from mocks.ticketing_service import app as ticketing_mock
 
+from heptapod_gym.task import Task
+from heptapod_gym.verify import Score, score
 from heptapod_gym.world import generate_world
 
 MAX_TURNS = 20
@@ -45,17 +47,6 @@ CREDENTIALS = {
     "INVENTORY_CLIENT_ID": "heptapod-agent",
     "INVENTORY_CLIENT_SECRET": "inventory-dev-secret",
 }
-
-
-@dataclass
-class Task:
-    """What reset needs. The verifier fields (expected_diff, forbidden, answer facts) arrive with
-    the task bank."""
-
-    id: str
-    seed: int
-    instruction: str
-    quirks: dict[str, int] = field(default_factory=dict)  # keys from QUIRKS
 
 
 @dataclass
@@ -86,6 +77,7 @@ class Episode:
     n_invalid: int  # bad JSON, unknown tool or unknown operation
     truncated: bool
     trace: list[dict[str, Any]]
+    score: Score | None = None  # set by finish()
 
 
 class HeptapodEnv:
@@ -155,8 +147,8 @@ class HeptapodEnv:
         return StepResult(content=content, is_error=not result.success, done=self._done, truncated=self._done)
 
     def finish(self, final_answer: str) -> Episode:
-        """End the episode: snapshot every backend's state and stop the mocks. Scoring happens
-        in the verifier, which reads this record."""
+        """End the episode: snapshot every backend's state, stop the mocks, and score the
+        episode against the task (`Episode.score`)."""
         if self._registry is None:
             raise RuntimeError("finish() needs a reset() first")
         episode = Episode(
@@ -171,6 +163,7 @@ class HeptapodEnv:
             trace=self._trace,
         )
         self.close()
+        episode.score = score(self._task, episode)
         return episode
 
     def close(self) -> None:
