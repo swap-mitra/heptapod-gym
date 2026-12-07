@@ -1,0 +1,20 @@
+[project]
+name = "heptapod-gym"
+version = "0.1.0"
+description = "A multi-turn RL environment for enterprise integration work, built on Heptapod."
+authors = [
+    { name = "swap-mitra", email = "swpnlmitra@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "heptapod[mocks]",
+    # Pinned: OpenEnv says its APIs may still change.
+    "openenv-core==0.3.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+heptapod = { path = "../adapter-kit", editable = true }
