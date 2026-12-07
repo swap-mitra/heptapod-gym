@@ -10,6 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
       # The tests start Heptapod's mocks in-process, so no docker compose is needed.
       - run: uv run --locked pytest
