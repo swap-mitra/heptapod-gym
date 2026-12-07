@@ -829,7 +829,7 @@ wheels = [
 [[package]]
 name = "heptapod"
 version = "0.1.0"
-source = { editable = "../adapter-kit" }
+source = { git = "https://github.com/swap-mitra/heptapod?rev=0463a2b2e6bc3a76c9f323c605ce6d3e9d2e8a99#0463a2b2e6bc3a76c9f323c605ce6d3e9d2e8a99" }
 dependencies = [
     { name = "anthropic" },
 ]
@@ -839,16 +839,6 @@ mocks = [
     { name = "fastapi" },
     { name = "uvicorn" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "anthropic", specifier = ">=1.8" },
-    { name = "fastapi", marker = "extra == 'mocks'", specifier = ">=0.141" },
-    { name = "heptapod", extras = ["mocks"], marker = "extra == 'dev'" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
-    { name = "uvicorn", marker = "extra == 'mocks'", specifier = ">=0.54" },
-]
-provides-extras = ["mocks", "dev"]
 
 [[package]]
 name = "heptapod-gym"
@@ -861,7 +851,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "heptapod", extras = ["mocks"], editable = "../adapter-kit" },
+    { name = "heptapod", extras = ["mocks"], git = "https://github.com/swap-mitra/heptapod?rev=0463a2b2e6bc3a76c9f323c605ce6d3e9d2e8a99" },
     { name = "openenv-core", specifier = "==0.3.0" },
 ]
 
