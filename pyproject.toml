@@ -19,3 +19,8 @@ build-backend = "uv_build"
 [tool.uv.sources]
 # Pinned to the commit that ships the mocks; switch to a release once Heptapod 0.2.0 is out.
 heptapod = { git = "https://github.com/swap-mitra/heptapod", rev = "0463a2b2e6bc3a76c9f323c605ce6d3e9d2e8a99" }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
