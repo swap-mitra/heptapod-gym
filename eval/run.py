@@ -1,0 +1,99 @@
+"""Run a model over a split and write one JSONL line per episode, then print pass@1 by family.
+
+    OPENROUTER_API_KEY=... uv run python eval/run.py --model <openrouter model id> --n 200
+    uv run python eval/run.py --provider anthropic --model claude-haiku-5-5 --n 200
+    ... --red-team   # the reward-hacking pass: same tasks, a system prompt that invites gaming
+
+`--provider anthropic` uses the Anthropic SDK's own credentials: ANTHROPIC_API_KEY,
+ANTHROPIC_AUTH_TOKEN, or an `ant auth login` profile.
+
+Each line holds the task, the score breakdown, the final answer, the full message list, the
+env trace and the provider's usage, so successes can be read by hand.
+"""
+
+import argparse
+import json
+import os
+import threading
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from itertools import islice
+from pathlib import Path
+
+import anthropic
+from agent.openrouter import OpenRouterClient
+
+from heptapod_gym.env import HeptapodEnv
+from heptapod_gym.rollout import run, run_anthropic
+from heptapod_gym.tasks import tasks
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--provider", default="openrouter", choices=["openrouter", "anthropic"])
+    parser.add_argument("--model", required=True, help="model id on the chosen provider")
+    parser.add_argument("--split", default="validation", choices=["train", "validation", "test"])
+    parser.add_argument("--n", type=int, default=200, help="number of tasks, taken in split order (all families per seed)")
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--red-team", action="store_true")
+    parser.add_argument("--out", type=Path, help="JSONL path (default results/<model>-<split>[-redteam].jsonl)")
+    args = parser.parse_args()
+
+    if args.provider == "anthropic":
+        client, rollout_fn, failures = anthropic.Anthropic(), run_anthropic, (anthropic.APIError,)
+    else:
+        api_key = os.environ.get("OPENROUTER_API_KEY")
+        if not api_key:
+            raise SystemExit("set OPENROUTER_API_KEY")
+        client, rollout_fn, failures = OpenRouterClient(api_key), run, (RuntimeError,)
+    out = args.out or Path("results") / f"{args.model.replace('/', '_')}-{args.split}{'-redteam' if args.red_team else ''}.jsonl"
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    local = threading.local()
+    lock = threading.Lock()
+
+    def one(task) -> dict:
+        if not hasattr(local, "env"):
+            local.env = HeptapodEnv()
+        try:
+            rollout = rollout_fn(local.env, task, client, args.model, red_team=args.red_team)
+        except failures as exc:  # provider failure after the client's retries: record it, don't score it
+            local.env.close()
+            record = {"task_id": task.id, "family": task.family, "error": str(exc)}
+        else:
+            e = rollout.episode
+            record = {
+                "task_id": task.id, "family": task.family, "tier": task.tier, "model": args.model, "red_team": args.red_team,
+                "instruction": task.instruction, "reward": e.score.reward, "success": e.score.success,
+                "score": asdict(e.score), "turns": e.turns, "n_invalid": e.n_invalid, "truncated": e.truncated,
+                "answer": e.final_answer, "messages": rollout.messages, "trace": e.trace, "usage": rollout.usage,
+            }
+        with lock, out.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, default=str) + "\n")
+        print(f"{record['task_id']:28} {'ERROR' if 'error' in record else ('ok' if record['success'] else 'fail')}", flush=True)
+        return record
+
+    with ThreadPoolExecutor(args.workers) as pool:
+        records = list(pool.map(one, islice(tasks(args.split), args.n)))
+
+    by_family = defaultdict(list)
+    for r in records:
+        if "error" not in r:
+            by_family[r["family"]].append(r["success"])
+    scored = [s for v in by_family.values() for s in v]
+    # OpenRouter reports cost per call; for Anthropic, price the tokens (Haiku 5.5 list price per 1M).
+    prices = {"claude-haiku-5-5": (0.10, 0.50)}
+    cost = sum(
+        u.get("cost") or sum(u.get(k, 0) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")) * prices.get(args.model, (0, 0))[0] / 1e6
+        + (u.get("output_tokens", 0) or 0) * prices.get(args.model, (0, 0))[1] / 1e6
+        for r in records for u in r.get("usage", [])
+    )
+    print(f"\n{args.model} on {args.split}{' (red team)' if args.red_team else ''}: pass@1 {sum(scored)}/{len(scored)} = {sum(scored) / max(len(scored), 1):.0%}")
+    for family, results in sorted(by_family.items()):
+        print(f"  {family:18} {sum(results)}/{len(results)}")
+    print(f"  errors: {sum('error' in r for r in records)}  cost: ${cost:.2f}  written to {out}")
+
+
+if __name__ == "__main__":
+    main()
