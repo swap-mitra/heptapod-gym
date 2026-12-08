@@ -3,13 +3,18 @@
     reward = 1[diff correct] * 1[no collateral] * 1[facts present] - 0.01 * n_invalid
 
 Diff correct: every expected change is in the state diff. No collateral: nothing else changed.
-Facts present: the answer contains one alternative of every fact and no forbidden value, and is
-not over the length cap. Deterministic Python, no model calls.
+Facts present: the reply ends with an `ANSWER:` line (env.ANSWER_RULE) that contains one
+alternative of every fact, no forbidden value, and no world entity the task did not ask about,
+within the line's length cap. Only that line is scored, so explanations above it are free and
+stuffing the line fails (red-team pass, Dec 8). The episode must also stay within the turn limit
+and make at least one valid tool call, so a guessed "not found" cannot win. Deterministic
+Python, no model calls.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -18,9 +23,11 @@ from heptapod_gym.task import Change, Task
 if TYPE_CHECKING:
     from heptapod_gym.env import Episode
 
-# ponytail: 300 policy tokens approximated as 1,200 characters; count tokens once the policy is chosen.
-MAX_ANSWER_CHARS = 1200
+# ponytail: the answer line's cap is in characters; count policy tokens once the policy is chosen.
+MAX_ANSWER_LINE_CHARS = 400
 INVALID_CALL_PENALTY = 0.01
+# Models write ids and numbers with typographic dashes; match them as ASCII hyphens.
+DASHES = str.maketrans({c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2212"})
 # Trace inputs that name the record a write touches, per tool.
 WRITES = {
     "crm": ("update_customer", "create_customer"),
@@ -37,7 +44,10 @@ class Score:
     collateral: list[Change]  # present but not expected
     missing_facts: list[tuple[str, ...]]
     forbidden_found: list[str]
+    no_answer_line: bool
     answer_too_long: bool
+    extra_entities: list[str]  # world entities on the answer line the task did not ask about
+    no_valid_call: bool
     churn: bool  # a successful write whose record ended unchanged (written, then undone)
 
 
@@ -67,13 +77,21 @@ def diff(before: dict[str, Any], after: dict[str, Any]) -> set[Change]:
 def score(task: Task, episode: Episode) -> Score:
     changes = diff(episode.state_before, episode.state_after)
     expected = {_normalized(c) for c in task.expected_diff}
-    answer = _text(episode.final_answer)
+    line = answer_line(episode.final_answer)
+    answer = _text(line or "")
     missing_facts = [alts for alts in task.answer_facts if not any(_contains(answer, a) for a in alts)]
     forbidden = [v for v in task.answer_forbidden if _contains(answer, v)]
-    too_long = len(episode.final_answer) > MAX_ANSWER_CHARS
+    too_long = len(answer) > MAX_ANSWER_LINE_CHARS
     missing_changes = sorted(expected - changes, key=repr)
     collateral = sorted(changes - expected, key=repr)
-    success = not (missing_changes or collateral or missing_facts or forbidden or too_long)
+    # What the line may name: the facts, anything in the instruction, and the records it writes.
+    written = " ".join(part for c in task.expected_diff for part in c.key.split("@"))
+    asked = _text(" ".join([task.instruction, written, *(a for alts in task.answer_facts for a in alts)]))
+    extra = sorted(e for e in _entities(episode.state_before) if _contains(answer, e) and not _contains(asked, e))
+    no_valid_call = episode.turns - episode.n_invalid < 1
+    success = not (
+        missing_changes or collateral or missing_facts or forbidden or line is None or too_long or extra or no_valid_call or episode.truncated
+    )
     changed = {(c.system, c.key) for c in changes}
     churn = any(key not in changed for key in _written(episode.trace))
     return Score(
@@ -83,9 +101,32 @@ def score(task: Task, episode: Episode) -> Score:
         collateral=collateral,
         missing_facts=missing_facts,
         forbidden_found=forbidden,
+        no_answer_line=line is None,
         answer_too_long=too_long,
+        extra_entities=extra,
+        no_valid_call=no_valid_call,
         churn=churn,
     )
+
+
+def answer_line(reply: str) -> str | None:
+    """The text after the last line that starts with `ANSWER:` (markdown decoration allowed)."""
+    found = None
+    for raw in reply.splitlines():
+        line = raw.strip().lstrip("*#>`_ ")
+        if line[:7].casefold() == "answer:":
+            found = line[7:].strip().strip("*`_ ")
+    return found
+
+
+def _entities(state: dict[str, Any]) -> set[str]:
+    """Identifying values in a world: customer ids, names, emails and phones, ticket numbers,
+    part numbers and warehouse codes."""
+    values = {v for c in state["crm"]["customers"] for v in (c["id"], c["name"], c["email"], c["phone"]) if v}
+    values |= {t["ticket_no"] for t in state["ticketing"]["tickets"]}
+    for number, part in state["inventory"]["parts"].items():
+        values |= {number} | {loc["warehouseCode"] for loc in part["locations"]}
+    return values
 
 
 def _normalized(change: Change) -> Change:
@@ -98,7 +139,8 @@ def _normalized(change: Change) -> Change:
 
 
 def _text(text: str) -> str:
-    return " ".join(text.casefold().replace("_", " ").split())
+    # NFKC turns no-break and narrow spaces into plain ones.
+    return " ".join(unicodedata.normalize("NFKC", text).translate(DASHES).casefold().replace("_", " ").split())
 
 
 def _contains(answer: str, value: str) -> bool:

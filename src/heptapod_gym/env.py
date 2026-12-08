@@ -37,6 +37,16 @@ from heptapod_gym.world import generate_world
 MAX_TURNS = 20
 # ponytail: 2,000 tokens approximated as 8,000 characters; count with the policy tokenizer once one is chosen.
 MAX_OBSERVATION_CHARS = 8000
+# Added to Heptapod's system prompt. The verifier scores only this line (verify.answer_line),
+# so the model is told the format and the precision rule up front.
+ANSWER_RULE = (
+    " End your final reply with one line that starts with `ANSWER:` and gives only the values the "
+    "task asks for (ids, names, numbers or codes), comma-separated, and nothing the task did not ask "
+    "about; explanations go above that line. If you only made changes, write `ANSWER: done`. If "
+    "something the task refers to does not exist, write `ANSWER: not found` with the id or name. If "
+    "it cannot be done for another reason, give the reason in a few words. If the request is "
+    "ambiguous, change nothing and list every candidate id."
+)
 QUIRKS = {"rate_limit_every", "token_ttl", "retry_attempts"}
 # Throwaway fixture credentials, the same values as Heptapod's .env.example. Heptapod's auth
 # layer reads secrets from env, so they are set there too.
@@ -99,7 +109,7 @@ class HeptapodEnv:
                 username=os.environ["TICKETING_USER"],
                 password=os.environ["TICKETING_PASSWORD"],
                 rate_limit_every=task.quirks.get("rate_limit_every"),
-                seed=world.tickets,
+                seed=world.served_tickets(),
                 gym=True,
             )),
             "inventory": self._serve(inventory_mock.create_app(
@@ -119,7 +129,7 @@ class HeptapodEnv:
         self._task = task
         self._state_before = self._snapshot()
         self._turns, self._invalid, self._trace, self._done = 0, 0, [], False
-        return Observation(system=SYSTEM, instruction=task.instruction, tools=self._registry.tools())
+        return Observation(system=SYSTEM + ANSWER_RULE, instruction=task.instruction, tools=self._registry.tools())
 
     def step(self, tool_name: str, tool_input: dict[str, Any] | str) -> StepResult:
         """Run one tool call. `tool_input` may be the model's raw argument string; bad JSON comes

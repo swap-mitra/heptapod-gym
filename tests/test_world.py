@@ -41,6 +41,14 @@ def test_planted_cases_are_present(seed):
 
     assert tickets[world.planted["stale_closed_ticket"][0]]["state"] == "closed"
 
+    near, other = (names[i] for i in world.planted["near_duplicate_name"])
+    assert other != near and other.startswith(near) and len(other) == len(near) + 1
+
+    # Messy refs are lowercase only in what the mock serves; the canonical rows stay clean.
+    served = {t["ticket_no"]: t for t in world.served_tickets()}
+    for ticket_no, field in world.lowercase_refs:
+        assert served[ticket_no][field] == tickets[ticket_no][field].lower() != tickets[ticket_no][field]
+
 
 def test_size_below_planted_minimum_is_rejected():
     with pytest.raises(ValueError):

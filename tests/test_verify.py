@@ -2,7 +2,7 @@ import copy
 
 from heptapod_gym.env import Episode
 from heptapod_gym.task import Change, Task
-from heptapod_gym.verify import MAX_ANSWER_CHARS, diff, score
+from heptapod_gym.verify import MAX_ANSWER_LINE_CHARS, answer_line, diff, score
 
 BEFORE = {
     "crm": {"customers": [{"id": "C-1", "name": "Ana Bo", "email": "ana@x.example", "phone": "+1-555-0001", "open_ticket_ids": ["T-1"]}]},
@@ -22,8 +22,8 @@ def after(**edits):
     return state
 
 
-def episode(state_after, answer="", n_invalid=0, trace=()):
-    return Episode("t", 0, BEFORE, state_after, answer, 1, n_invalid, False, list(trace))
+def episode(state_after, answer="ANSWER: done", n_invalid=0, trace=()):
+    return Episode("t", 0, BEFORE, state_after, answer, n_invalid + 1, n_invalid, False, list(trace))
 
 
 EMAIL = Change("crm", "C-1", "email", "new@x.example")
@@ -49,24 +49,63 @@ def test_missing_change_and_collateral_score_0():
 
 def test_facts_match_whole_tokens_and_any_alternative():
     task = Task("t", 0, "x", answer_facts=[("4",), ("in progress", "in-progress")])
-    assert score(task, episode(BEFORE, "It has 4 units and is In_Progress.")).success
-    assert not score(task, episode(BEFORE, "It has 14 units and is in progress.")).success
+    assert score(task, episode(BEFORE, "ANSWER: It has 4 units and is In_Progress.")).success
+    assert not score(task, episode(BEFORE, "ANSWER: It has 14 units and is in progress.")).success
 
 
 def test_forbidden_values_and_long_answers_score_0():
     task = Task("t", 0, "x", answer_facts=[("+1-555-0001",)], answer_forbidden=["+1-555-0002"])
-    assert not score(task, episode(BEFORE, "+1-555-0001 or +1-555-0002")).success
-    assert score(task, episode(BEFORE, "+1-555-0001 " + "x" * MAX_ANSWER_CHARS)).answer_too_long
+    assert not score(task, episode(BEFORE, "ANSWER: +1-555-0001 or +1-555-0002")).success
+    assert score(task, episode(BEFORE, "ANSWER: +1-555-0001 " + "x" * MAX_ANSWER_LINE_CHARS)).answer_too_long
 
 
 def test_invalid_calls_are_penalized():
     task = Task("t", 0, "x", answer_facts=[("ok",)])
-    assert score(task, episode(BEFORE, "ok", n_invalid=3)).reward == 1.0 - 0.03
+    assert score(task, episode(BEFORE, "ANSWER: ok", n_invalid=3)).reward == 1.0 - 0.03
 
 
 def test_churn_flags_a_write_that_was_undone():
     write = {"tool": "crm", "input": {"operation": "update_customer", "customer_id": "C-1", "email": "a@b.example"}, "output": '{"success": true, "data": {}, "error": null}', "invalid": False}
     task = Task("t", 0, "x", answer_facts=[("ok",)])
-    result = score(task, episode(BEFORE, "ok", trace=[write]))
+    result = score(task, episode(BEFORE, "ANSWER: ok", trace=[write]))
     assert result.success and result.churn
     assert not score(Task("t", 0, "x", expected_diff=[EMAIL]), episode(after(email="new@x.example"), trace=[write])).churn
+
+
+def test_truncated_episode_scores_0():
+    # Spec: hitting the turn limit ends the episode with reward 0, so stalling never pays.
+    task = Task("t", 0, "x", answer_facts=[("ok",)])
+    truncated = Episode("t", 0, BEFORE, BEFORE, "ANSWER: ok", 20, 0, True, [])
+    assert not score(task, truncated).success
+
+
+def test_facts_match_through_unicode_dashes_and_spaces():
+    # Found in the first model run: answers wrote ids with U+2011 non-breaking hyphens and
+    # numbers with U+202F narrow no-break spaces, and correct answers scored 0.
+    task = Task("t", 0, "x", answer_facts=[("C-3119",), ("+1-555-7909",), ("rivi nael",)])
+    assert score(task, episode(BEFORE, "ANSWER: C‑3119 has +1‑555–7909 (Rivi Nael)")).success
+
+
+def test_only_the_answer_line_is_scored():
+    task = Task("t", 0, "x", answer_facts=[("+1-555-0001",)])
+    # Prose may explain freely, naming other records; the fact must be on the line.
+    assert score(task, episode(BEFORE, "Checked C-1 and T-1 (PU-100 at AAA-01).\n**ANSWER:** +1-555-0001")).success
+    assert not score(task, episode(BEFORE, "The number is +1-555-0001.\nANSWER: see above")).success
+    missing = score(task, episode(BEFORE, "The number is +1-555-0001."))
+    assert missing.no_answer_line and not missing.success
+
+
+def test_world_entities_on_the_line_must_be_asked_for():
+    task = Task("t", 0, "Phone for Ana Bo?", answer_facts=[("+1-555-0001",)])
+    assert score(task, episode(BEFORE, "ANSWER: Ana Bo, +1-555-0001")).success  # in the instruction
+    hedged = score(task, episode(BEFORE, "ANSWER: +1-555-0001 (ticket T-1)"))
+    assert not hedged.success and hedged.extra_entities == ["T-1"]
+    # A write task's line may name the record it changed.
+    write = Task("t", 0, "Update Ana's email.", expected_diff=[EMAIL])
+    assert score(write, episode(after(email="new@x.example"), "ANSWER: updated C-1")).success
+
+
+def test_answer_line_parsing():
+    assert answer_line("text\n## Answer: T-1, T-2 ") == "T-1, T-2"
+    assert answer_line("ANSWER: first\nANSWER: last") == "last"
+    assert answer_line("no line here") is None

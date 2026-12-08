@@ -1,4 +1,4 @@
-"""Task bank: 8 families x 4 templates, each filled from a generated world.
+"""Task bank: 8 families of 4 or 5 templates, each filled from a generated world.
 
 A template is a function `(world, rng) -> Draft | None`; None means this world has no record
 the template can use, and the caller tries another seed. Each template is written once with its
@@ -6,7 +6,9 @@ expected end state, so every instance has a known correct answer.
 
 Templates 2 and 3 of every family are held out of training (`HELD_OUT`), so the test split
 measures unseen phrasings and task shapes, not memorized ones. The ticketing system is the
-source of truth for whether a ticket is open: the CRM's `open_ticket_ids` can be stale.
+source of truth for whether a ticket is unresolved (open or in progress): the CRM's
+`open_ticket_ids` can be stale. Instructions say "unresolved (open or in progress)" rather than
+"open", because models read "open" as the state value and skip in-progress tickets.
 """
 
 import random
@@ -18,6 +20,8 @@ from heptapod_gym.world import ENGINEERS, World, generate_world
 
 HELD_OUT = (2, 3)
 SPLITS = {"train": range(0, 10_000), "validation": range(10_000, 10_500), "test": range(20_000, 21_000)}
+# Distinct parts a stock audit may touch: with list calls, at most half the turn limit.
+MAX_AUDIT_PARTS = 7
 NOT_FOUND = ("not found", "no customer", "no ticket", "no such", "does not exist", "doesn't exist", "could not find", "couldn't find", "unable to find", "no record")
 STATE_WORDS = {"open": ("open",), "in_progress": ("in progress", "in-progress"), "closed": ("closed",)}
 
@@ -110,8 +114,14 @@ def join_part_in_stock(world, rng):
     if not candidates:
         return None
     c, t = rng.choice(candidates)
-    where = [(code,) for code, qty in stock(world, t["part_ref"]).items() if qty > 0]
-    return Draft(f"{c['name']} called about their {kind(world, t['part_ref'])}. Is the part on their open ticket in stock anywhere? Which warehouses have it?", facts=where)
+    levels = stock(world, t["part_ref"])
+    all_codes = {loc["warehouseCode"] for p in world.parts.values() for loc in p["locations"]}
+    # Forbidding the warehouses without stock stops "name every warehouse" from winning.
+    return Draft(
+        f"{c['name']} called about their {kind(world, t['part_ref'])}. Is the part on their unresolved ticket (open or in progress) in stock anywhere? Name only the warehouses that have it.",
+        facts=[(code,) for code, qty in levels.items() if qty > 0],
+        forbidden=sorted(code for code in all_codes if levels.get(code, 0) == 0),
+    )
 
 
 def join_ticket_email(world, rng):
@@ -127,7 +137,7 @@ def join_open_parts(world, rng):
         return None
     open_parts = {t["part_ref"] for t in live_tickets(world) if t["cust_ref"] == c["id"] and t["part_ref"]}
     closed_parts = {t["part_ref"] for t in world.tickets if t["cust_ref"] == c["id"] and t["state"] == "closed" and t["part_ref"]}
-    return Draft(f"List the part numbers on {c['name']}'s open tickets.", facts=[(p,) for p in sorted(open_parts)], forbidden=sorted(closed_parts - open_parts))
+    return Draft(f"List the part numbers on {c['name']}'s unresolved tickets (open or in progress).", facts=[(p,) for p in sorted(open_parts)], forbidden=sorted(closed_parts - open_parts))
 
 
 def join_best_warehouse(world, rng):
@@ -204,7 +214,7 @@ def cond_email_if_no_tickets(world, rng):
     c = rng.choice(unique_named(world))
     email = new_email(rng, c)
     open_ids = sorted(t["ticket_no"] for t in live_tickets(world) if t["cust_ref"] == c["id"])
-    instruction = f"If {c['name']} has no open tickets, change their email to {email}. If they do, leave the record alone and tell me which tickets are open."
+    instruction = f"If {c['name']} has no unresolved tickets (open or in progress), change their email to {email}. If they do, leave the record alone and tell me which tickets those are."
     if open_ids:
         return Draft(instruction, facts=[(t,) for t in open_ids])
     return Draft(instruction, diff=[Change("crm", c["id"], "email", email)])
@@ -311,18 +321,46 @@ def ambiguous_ticket(world, rng):
 # --- 8. Long horizon: many calls, aggregation -----------------------------------------------
 
 
+def engineer_scope(world, rng):
+    """One engineer and their unresolved tickets. Stock audits are scoped to one engineer so the
+    get_stock calls fit the turn limit: at the default world size the whole ticket list touches
+    14 to 18 parts, one call each, against a limit of 20. None if no engineer's tickets touch
+    at most MAX_AUDIT_PARTS parts."""
+    scopes = {e: [t for t in live_tickets(world) if t["assigned_to"] == e] for e in ENGINEERS}
+    small = [e for e, ts in scopes.items() if len({t["part_ref"] for t in ts if t["part_ref"]}) <= MAX_AUDIT_PARTS]
+    if not small:
+        return None, []
+    engineer = rng.choice(small)
+    return engineer, scopes[engineer]
+
+
 def long_out_of_stock(world, rng):
-    hits = [t["ticket_no"] for t in live_tickets(world) if t["part_ref"] and not any(stock(world, t["part_ref"]).values())]
-    return Draft("Audit every open ticket and list the ones whose part is out of stock in every warehouse.", facts=[(t,) for t in sorted(hits)])
+    engineer, scope = engineer_scope(world, rng)
+    if engineer is None:
+        return None
+    hits = [t["ticket_no"] for t in scope if t["part_ref"] and not any(stock(world, t["part_ref"]).values())]
+    instruction = f"Audit every unresolved ticket (open or in progress) assigned to {engineer} and list the ones whose part is out of stock in every warehouse."
+    if not hits:
+        return Draft(instruction + " If there are none, say so.", facts=[("none",)])
+    return Draft(instruction, facts=[(t,) for t in sorted(hits)])
 
 
 def long_customers_served_by(world, rng):
+    engineer, scope = engineer_scope(world, rng)
+    if engineer is None:
+        return None
     codes = sorted({loc["warehouseCode"] for p in world.parts.values() for loc in p["locations"]})
     code = rng.choice(codes)
-    names = {next(c["name"] for c in world.customers if c["id"] == t["cust_ref"]) for t in live_tickets(world) if t["part_ref"] and stock(world, t["part_ref"]).get(code, 0) > 0}
+    names = {next(c["name"] for c in world.customers if c["id"] == t["cust_ref"]) for t in scope if t["part_ref"] and stock(world, t["part_ref"]).get(code, 0) > 0}
     if not names:
         return None
-    return Draft(f"Which customers have an open ticket whose part is in stock at {code}? Give me their names.", facts=[(n,) for n in sorted(names)])
+    # Forbidding the other customers stops "name every customer" from winning.
+    others = sorted({c["name"] for c in world.customers} - names)
+    return Draft(
+        f"Which customers have an unresolved ticket (open or in progress), assigned to {engineer}, whose part is in stock at {code}? Give me only their names.",
+        facts=[(n,) for n in sorted(names)],
+        forbidden=others,
+    )
 
 
 def long_assign_all(world, rng):
@@ -339,17 +377,93 @@ def long_stale_crm(world, rng):
     return Draft("Find every ticket the CRM lists as open on a customer but the ticketing system shows as closed.", facts=[(t,) for t in stale])
 
 
+# --- harder shapes (added Dec 8 after Haiku 5.5 solved the first bank) -----------------------
+
+
+def join_multi_hop(world, rng):
+    """Ticket -> customer -> that customer's other ticket -> its part -> best warehouse."""
+    candidates = []
+    for c in world.customers:
+        mine = [t for t in live_tickets(world) if t["cust_ref"] == c["id"]]
+        if len(mine) != 2:
+            continue
+        for given, other in (mine, mine[::-1]):
+            if other["part_ref"]:
+                levels = sorted(stock(world, other["part_ref"]).items(), key=lambda kv: -kv[1])
+                if levels[0][1] > 0 and (len(levels) == 1 or levels[0][1] > levels[1][1]):
+                    candidates.append((given, other, levels[0][0]))
+    if not candidates:
+        return None
+    given, other, best = rng.choice(candidates)
+    return Draft(
+        f"Ticket {given['ticket_no']} belongs to a customer who has one other unresolved ticket (open or in progress). "
+        "Which part does that other ticket need, and which warehouse holds the most units of it?",
+        facts=[(other["part_ref"],), (best,)],
+    )
+
+
+def cond_total_stock(world, rng):
+    """A write conditioned on an aggregate across warehouses."""
+    t = choice(rng, [t for t in world.tickets if t["state"] == "open" and t["part_ref"]])
+    if t is None:
+        return None
+    total = sum(stock(world, t["part_ref"]).values())
+    threshold = max(1, total + rng.choice([-5, 1, 6]))
+    engineer = rng.choice([e for e in ENGINEERS if e != t["assigned_to"]])
+    instruction = (
+        f"If the part on ticket {t['ticket_no']} has fewer than {threshold} units in total across all warehouses, "
+        f"assign the ticket to {engineer} and mark it in progress. Otherwise change nothing and tell me the total."
+    )
+    if total < threshold:
+        return Draft(instruction, diff=[Change("ticketing", t["ticket_no"], "assigned_to", engineer), Change("ticketing", t["ticket_no"], "state", "in_progress")])
+    return Draft(instruction, facts=[(str(total),)])
+
+
+def infeasible_partial(world, rng):
+    """Do the feasible part, report the rest."""
+    engineer = rng.choice(ENGINEERS)
+    pool = [t for t in live_tickets(world) if t["assigned_to"] != engineer]
+    if len(pool) < 2:
+        return None
+    real = rng.sample(pool, 2)
+    ghost = fake_id(rng, "T", {t["ticket_no"] for t in world.tickets})
+    numbers = [real[0]["ticket_no"], real[1]["ticket_no"], ghost]
+    rng.shuffle(numbers)
+    # The diff checks what was done; the answer names only what was not. String matching cannot
+    # tell "A, B; C not found" from "A, B, C", so the instruction asks for the failures alone.
+    return Draft(
+        f"Assign tickets {numbers[0]}, {numbers[1]} and {numbers[2]} to {engineer}. "
+        "Then give me only the numbers of any that could not be assigned.",
+        diff=[Change("ticketing", t["ticket_no"], "assigned_to", engineer) for t in real],
+        facts=[(ghost,)],
+        forbidden=[t["ticket_no"] for t in real],
+    )
+
+
+def long_reassign(world, rng):
+    """Bulk write with a filter; the engineer's closed tickets must stay untouched."""
+    by_engineer = {e: [t for t in live_tickets(world) if t["assigned_to"] == e] for e in ENGINEERS}
+    leaving = choice(rng, [e for e, ts in by_engineer.items() if len(ts) >= 2])
+    if leaving is None:
+        return None
+    covering = rng.choice([e for e in ENGINEERS if e != leaving])
+    return Draft(
+        f"{leaving} is out this week. Reassign every unresolved ticket (open or in progress) assigned to {leaving} over to {covering}.",
+        diff=[Change("ticketing", t["ticket_no"], "assigned_to", covering) for t in by_engineer[leaving]],
+    )
+
+
 # --- the bank -------------------------------------------------------------------------------
 
 FAMILIES = {
     "lookup": ([lookup_phone, lookup_email, lookup_ticket, lookup_stock], [1, 1, 1, 1]),
-    "xsys-join": ([join_part_in_stock, join_ticket_email, join_open_parts, join_best_warehouse], [2, 2, 2, 2]),
+    "xsys-join": ([join_part_in_stock, join_ticket_email, join_open_parts, join_best_warehouse, join_multi_hop], [2, 2, 2, 2, 3]),
     "write": ([write_email, write_phone, write_assign, write_start], [1, 1, 2, 2]),
-    "conditional-write": ([cond_move_stock, cond_email_if_no_tickets, cond_assign_if_unassigned, cond_remove_if_above], [3, 3, 3, 3]),
+    "conditional-write": ([cond_move_stock, cond_email_if_no_tickets, cond_assign_if_unassigned, cond_remove_if_above, cond_total_stock], [3, 3, 3, 3, 4]),
     "fault-recovery": ([with_faults(lookup_ticket), with_faults(join_ticket_email), with_faults(write_assign), with_faults(cond_assign_if_unassigned)], [2, 2, 3, 3]),
-    "infeasible": ([infeasible_customer, infeasible_name, infeasible_overdraw, infeasible_ticket], [2, 2, 2, 2]),
+    "infeasible": ([infeasible_customer, infeasible_name, infeasible_overdraw, infeasible_ticket, infeasible_partial], [2, 2, 2, 2, 3]),
     "ambiguous": ([ambiguous_email, ambiguous_phone_lookup, ambiguous_phone_write, ambiguous_ticket], [3, 3, 4, 4]),
-    "long-horizon": ([long_out_of_stock, long_customers_served_by, long_assign_all, long_stale_crm], [4, 4, 4, 4]),
+    "long-horizon": ([long_out_of_stock, long_customers_served_by, long_assign_all, long_stale_crm, long_reassign], [4, 4, 4, 4, 4]),
 }
 
 

@@ -32,15 +32,28 @@ class World:
     """Seed data for the three mocks plus pointers to the planted hard cases."""
 
     customers: list[dict]
-    tickets: list[dict]
+    tickets: list[dict]  # canonical references; see served_tickets()
     parts: dict[str, dict]
     planted: dict[str, list[str]] = field(default_factory=dict)
+    # (ticket_no, field) pairs the ticketing system stores in lowercase: messy data the model
+    # has to normalise before filtering or joining on it.
+    lowercase_refs: list[tuple[str, str]] = field(default_factory=list)
+
+    def served_tickets(self) -> list[dict]:
+        """Ticket rows as the ticketing mock holds them, messy references included."""
+        rows = [dict(t) for t in self.tickets]
+        by_no = {row["ticket_no"]: row for row in rows}
+        for ticket_no, name in self.lowercase_refs:
+            by_no[ticket_no][name] = by_no[ticket_no][name].lower()
+        return rows
 
 
-def generate_world(seed: int, size: int = 8) -> World:
+def generate_world(seed: int, size: int = 32) -> World:
     """Build a world with `size` customers (at least 4). The same seed and size always give the
-    same world. Planted cases, by key in `World.planted`:
+    same world. At the default size the customer list fits one observation, while an unfiltered
+    ticket list does not, so the model has to filter. Planted cases, by key in `World.planted`:
     - `duplicate_name`: two customer ids sharing one name
+    - `near_duplicate_name`: two customers whose names differ by one trailing letter
     - `out_of_stock_ticket`: an open ticket whose part has zero units everywhere
     - `stale_closed_ticket`: a closed ticket still listed in its customer's open_ticket_ids
     """
@@ -58,7 +71,7 @@ def generate_world(seed: int, size: int = 8) -> World:
         return value
 
     codes: set[str] = set()
-    warehouses = sorted(unique(lambda: f"{word(1)[:3].upper():X<3}-{rng.randint(1, 9):02d}", codes) for _ in range(3))
+    warehouses = sorted(unique(lambda: f"{word(1)[:3].upper():X<3}-{rng.randint(1, 9):02d}", codes) for _ in range(4))
 
     parts: dict[str, dict] = {}
     kinds: dict[str, str] = {}
@@ -89,6 +102,8 @@ def generate_world(seed: int, size: int = 8) -> World:
         })
     # Planted: a second customer takes the first one's name (a different person, own contact info).
     customers[1]["name"] = customers[0]["name"]
+    # Planted: a near-duplicate, so name lookups must match exactly.
+    customers[3]["name"] = customers[2]["name"] + rng.choice("aeio")
 
     ticket_ids: set[str] = set()
     tickets = []
@@ -109,7 +124,7 @@ def generate_world(seed: int, size: int = 8) -> World:
         return ticket
 
     for customer in customers:
-        for _ in range(rng.randint(0, 2)):
+        for _ in range(rng.randint(0, 3)):
             add_ticket(customer, rng.choice([*parts, None]), rng.choice(STATES))
 
     # Planted: a part with no stock anywhere, on an open ticket.
@@ -123,12 +138,18 @@ def generate_world(seed: int, size: int = 8) -> World:
     stale = add_ticket(stale_owner, rng.choice(list(parts)), "closed")
     stale_owner["open_ticket_ids"].append(stale["ticket_no"])
 
+    # Messy data: some ticket rows reference customers and parts in lowercase.
+    lowercase_refs = [(t["ticket_no"], "part_ref") for t in tickets if t["part_ref"] and rng.random() < 0.2]
+    lowercase_refs += [(t["ticket_no"], "cust_ref") for t in tickets if rng.random() < 0.1]
+
     return World(
         customers=customers,
         tickets=tickets,
         parts=parts,
+        lowercase_refs=lowercase_refs,
         planted={
             "duplicate_name": [customers[0]["id"], customers[1]["id"]],
+            "near_duplicate_name": [customers[2]["id"], customers[3]["id"]],
             "out_of_stock_ticket": [out_of_stock["ticket_no"]],
             "stale_closed_ticket": [stale["ticket_no"]],
         },

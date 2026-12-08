@@ -21,7 +21,8 @@ def first_tasks(family, template, n=len(SEEDS)):
 
 
 def oracle_writes(env, task):
-    """Make each expected change through the real tools, retrying 429s."""
+    """Look once, then make each expected change through the real tools, retrying 429s."""
+    assert not env.step("crm", {"operation": "list_customers"}).is_error
     world = generate_world(task.seed)
     on_hand = {f"{p}@{loc['warehouseCode']}": loc["quantityOnHand"] for p, part in world.parts.items() for loc in part["locations"]}
     for change in task.expected_diff:
@@ -40,7 +41,8 @@ def oracle_writes(env, task):
 
 
 def oracle_answer(task):
-    return ". ".join(alternatives[0] for alternatives in task.answer_facts)
+    values = ", ".join(alternatives[0] for alternatives in task.answer_facts)
+    return "Checked the systems.\nANSWER: " + (values or "done")
 
 
 def test_bank_has_8_families_of_at_least_4_templates():
@@ -93,3 +95,35 @@ def test_wrong_trajectories_score_0(env, family, template):
     env.step("crm", {"operation": "update_customer", "customer_id": bystander["id"], "phone": "+1-000-0000"})
     score = env.finish(oracle_answer(task)).score
     assert not score.success and score.collateral
+
+
+@pytest.mark.parametrize("template", [0, 1])
+def test_stock_audits_fit_in_half_the_turn_limit(template):
+    # One get_stock call per distinct part in scope, plus list calls, must leave slack: at the
+    # default world size an unscoped audit needed 17 to 21 calls against a limit of 20.
+    from heptapod_gym.env import MAX_TURNS
+    from heptapod_gym.world import ENGINEERS
+
+    for seed in range(10000, 10030):
+        task = make_task("long-horizon", template, seed)
+        if task is None:
+            continue
+        world = generate_world(seed)
+        engineer = next(e for e in ENGINEERS if e in task.instruction)
+        parts = {t["part_ref"] for t in world.tickets if t["state"] != "closed" and t["assigned_to"] == engineer and t["part_ref"]}
+        assert len(parts) + 3 <= MAX_TURNS // 2, (task.id, len(parts))
+
+
+def test_partial_infeasible_answer_names_only_the_missing_ticket(env):
+    # From the Haiku runs: the bare missing number is the right answer; listing every ticket is not.
+    task = first_tasks("infeasible", 4, 1)[0]
+    real = [c.key for c in task.expected_diff]
+    ghost = task.answer_facts[0][0]
+
+    def scored(line):
+        env.reset(task)
+        oracle_writes(env, task)
+        return env.finish("Assigned what exists.\nANSWER: " + line).score.success
+
+    assert scored(ghost)
+    assert not scored(f"{real[0]}, {real[1]}, {ghost}")
