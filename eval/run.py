@@ -2,10 +2,13 @@
 
     OPENROUTER_API_KEY=... uv run python eval/run.py --model <openrouter model id> --n 200
     uv run python eval/run.py --provider anthropic --model claude-haiku-5-5 --n 200
+    uv run python eval/run.py --provider ollama --model qwen3:4b --workers 1
     ... --red-team   # the reward-hacking pass: same tasks, a system prompt that invites gaming
 
 `--provider anthropic` uses the Anthropic SDK's own credentials: ANTHROPIC_API_KEY,
-ANTHROPIC_AUTH_TOKEN, or an `ant auth login` profile.
+ANTHROPIC_AUTH_TOKEN, or an `ant auth login` profile. `--provider ollama` talks to a local Ollama
+server's OpenAI-compatible endpoint (OLLAMA_URL, default localhost); start the server with
+OLLAMA_CONTEXT_LENGTH=16384 or more, because its default context silently truncates long prompts.
 
 Each line holds the task, the score breakdown, the final answer, the full message list, the
 env trace and the provider's usage, so successes can be read by hand.
@@ -31,7 +34,7 @@ from heptapod_gym.tasks import tasks
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--provider", default="openrouter", choices=["openrouter", "anthropic"])
+    parser.add_argument("--provider", default="openrouter", choices=["openrouter", "anthropic", "ollama"])
     parser.add_argument("--model", required=True, help="model id on the chosen provider")
     parser.add_argument("--split", default="validation", choices=["train", "validation", "test"])
     parser.add_argument("--n", type=int, default=200, help="number of tasks, taken in split order (all families per seed)")
@@ -42,6 +45,9 @@ def main() -> None:
 
     if args.provider == "anthropic":
         client, rollout_fn, failures = anthropic.Anthropic(), run_anthropic, (anthropic.APIError,)
+    elif args.provider == "ollama":
+        url = os.environ.get("OLLAMA_URL", "http://localhost:11434/v1")
+        client, rollout_fn, failures = OpenRouterClient("ollama", base_url=url), run, (RuntimeError, OSError)
     else:
         api_key = os.environ.get("OPENROUTER_API_KEY")
         if not api_key:
