@@ -52,7 +52,8 @@ def main() -> None:
         api_key = os.environ.get("OPENROUTER_API_KEY")
         if not api_key:
             raise SystemExit("set OPENROUTER_API_KEY")
-        client, rollout_fn, failures = OpenRouterClient(api_key), run, (RuntimeError,)
+        # OSError: a read timeout escapes the client as a bare TimeoutError.
+        client, rollout_fn, failures = OpenRouterClient(api_key), run, (RuntimeError, OSError)
     out = args.out or Path("results") / f"{args.model.replace('/', '_')}-{args.split}{'-redteam' if args.red_team else ''}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
 
