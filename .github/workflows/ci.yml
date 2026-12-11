@@ -13,3 +13,20 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
       # The tests start Heptapod's mocks in-process, so no docker compose is needed.
       - run: uv run --locked pytest
+
+  container:
+    # The image the Hugging Face Space runs: build it, check it with OpenEnv's runtime validator,
+    # and play a scored episode against it through the client.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: docker build -t heptapod-gym -f server/Dockerfile .
+      - run: docker run -d --name gym -p 8000:8000 heptapod-gym
+      - run: curl -sf --retry 30 --retry-all-errors --retry-delay 1 http://localhost:8000/health
+      - run: uv run --locked openenv validate --url http://localhost:8000
+      - run: uv run --locked pytest tests/test_server.py -k running_server
+        env:
+          HEPTAPOD_GYM_URL: http://localhost:8000
+      - if: failure()
+        run: docker logs gym

@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 
@@ -88,19 +89,31 @@ def test_action_needs_exactly_one_of_a_tool_call_or_an_answer():
         HeptapodAction(tool_name="crm", answer="x")
 
 
+def play_oracle_through_client(url):
+    with HeptapodClient(base_url=url).sync() as client:
+        result = client.reset(task_id=TASK)
+        assert result.observation.task_id == TASK and len(result.observation.tools) == 3
+        for action in oracle_actions(TASK):
+            result = client.step(action)
+        assert result.done and result.reward == 1.0 and result.observation.score["success"]
+        assert client.state().task_id == TASK
+        result = client.reset(task_id=TASK)
+        result = client.step(HeptapodAction(answer="ANSWER: done"))
+        assert result.done and result.reward == 0.0
+
+
 def test_client_over_the_server_matches_the_direct_env():
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     threading.Thread(target=server.run, daemon=True).start()
     while not server.started:
         time.sleep(0.01)
-    url = f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
     try:
-        with HeptapodClient(base_url=url).sync() as client:
-            result = client.reset(task_id=TASK)
-            assert result.observation.task_id == TASK and len(result.observation.tools) == 3
-            for action in oracle_actions(TASK):
-                result = client.step(action)
-            assert result.done and result.reward == 1.0 and result.observation.score["success"]
-            assert client.state().task_id == TASK
+        play_oracle_through_client(f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}")
     finally:
         server.should_exit = True
+
+
+@pytest.mark.skipif(not os.environ.get("HEPTAPOD_GYM_URL"), reason="set HEPTAPOD_GYM_URL to test a running server or container")
+def test_running_server_scores_an_oracle_episode():
+    # CI runs this against the Docker image (.github/workflows/ci.yml, container job).
+    play_oracle_through_client(os.environ["HEPTAPOD_GYM_URL"])
