@@ -497,3 +497,29 @@ def tasks(split: str, family: str | None = None):
                 task = make_task(name, template, seed)
                 if task is not None:
                     yield task
+
+
+def task_by_id(task_id: str) -> Task:
+    """The task named by an id such as "lookup/0/10000"; ValueError if no such task exists."""
+    try:
+        family, template, seed = task_id.split("/")
+        task = make_task(family, int(template), int(seed)) if family in FAMILIES and 0 <= int(template) < len(FAMILIES[family][0]) else None
+    except ValueError:
+        task = None
+    if task is None:
+        raise ValueError(f"no task {task_id!r}; ids look like 'lookup/0/10000' (family/template/seed)")
+    return task
+
+
+def sample_task(split: str, seed: int | None = None) -> Task:
+    """A random task from a split (uniform over family, template and world seed), reproducible
+    by seed. Held-out templates are drawn only in `test`."""
+    if split not in SPLITS:
+        raise ValueError(f"unknown split {split!r}; expected one of {sorted(SPLITS)}")
+    rng = random.Random(seed)
+    while True:
+        family = rng.choice(list(FAMILIES))
+        allowed = [i for i in range(len(FAMILIES[family][0])) if split == "test" or i not in HELD_OUT]
+        task = make_task(family, rng.choice(allowed), rng.choice(SPLITS[split]))
+        if task is not None:
+            return task

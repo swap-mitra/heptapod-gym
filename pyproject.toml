@@ -12,6 +12,10 @@ dependencies = [
     "openenv-core==0.3.0",
 ]
 
+[project.scripts]
+# OpenEnv server entry point (openenv.yaml, `uv run server`).
+server = "heptapod_gym.server:main"
+
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"

@@ -2,4 +2,31 @@
 
 A multi-turn RL environment for enterprise integration work, built on [Heptapod](https://github.com/swap-mitra/heptapod). An agent completes support-desk tasks across REST, SQL and SOAP backends, and a verifier scores the backends' final state, not the transcript.
 
+## Run it
+
+The environment is an [OpenEnv](https://huggingface.co/docs/openenv/index) environment. Serve it locally:
+
+```bash
+uv run server                      # http://localhost:8000
+# or in Docker
+docker build -t heptapod-gym -f server/Dockerfile .
+docker run -p 8000:8000 heptapod-gym
+```
+
+Then drive an episode with the typed client:
+
+```python
+from heptapod_gym.client import HeptapodClient
+from heptapod_gym.server import HeptapodAction
+
+with HeptapodClient(base_url="http://localhost:8000").sync() as env:
+    obs = env.reset(task_id="lookup/0/10000").observation   # or reset(split="train", seed=0)
+    print(obs.instruction)
+    env.step(HeptapodAction(tool_name="crm", arguments={"operation": "list_customers"}))
+    result = env.step(HeptapodAction(answer="...\nANSWER: <the value asked for>"))
+    print(result.reward, result.observation.score)
+```
+
+Each step is a tool call (`crm`, `ticketing` or `inventory`, with the tool's `operation` and arguments) or the final answer, which must end with an `ANSWER:` line. The final answer, or the 20-call limit, ends the episode, and the observation carries the reward and the verifier's breakdown.
+
 Early development. `spike/tool_route.py` compares two ways of exposing Heptapod's tools through OpenEnv; run it with `uv run python spike/tool_route.py`.
