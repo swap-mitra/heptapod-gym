@@ -1,0 +1,24 @@
+[project]
+name = "heptapod-gym-hub"
+version = "0.1.0"
+description = "Heptapod Gym as a verifiers taskset for Prime Intellect's Environments Hub."
+requires-python = ">=3.12"
+dependencies = [
+    "heptapod-gym",
+    # Pinned: verifiers v1 is a preview.
+    "verifiers[openenv]==0.5.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.uv.sources]
+# The gym in this repo; switch to a git or PyPI pin before publishing to the Hub.
+heptapod-gym = { path = "..", editable = true }
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]

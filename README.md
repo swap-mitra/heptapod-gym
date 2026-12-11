@@ -31,4 +31,9 @@ Each step is a tool call (`crm`, `ticketing` or `inventory`, with the tool's `op
 
 `openenv validate .` checks the package on Linux: it builds the image and replays `validation/runtime.json`, an oracle episode.
 
+To train or evaluate with it:
+
+- **TRL**: `train/grpo.py` trains a policy with `GRPOTrainer`'s `environment_factory` (`heptapod_gym.trl_env`). Install the extra dependencies with `uv sync --group train`.
+- **verifiers** (Prime Intellect's Environments Hub): `hub/` packages the environment as a verifiers taskset over a running server, with the same tasks in the same order as `eval/run.py`. It is its own uv project, because verifiers runs on Linux only.
+
 Early development. `spike/tool_route.py` compares two ways of exposing Heptapod's tools through OpenEnv; run it with `uv run python spike/tool_route.py`.

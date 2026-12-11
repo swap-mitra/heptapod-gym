@@ -37,3 +37,7 @@ train = [
     # environment_factory is experimental in TRL; pin until it settles.
     "trl==1.20.0",
 ]
+
+[tool.pytest.ini_options]
+# hub/ is its own project (Linux-only verifiers); CI runs it from there.
+testpaths = ["tests"]
