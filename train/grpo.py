@@ -1,0 +1,62 @@
+"""GRPO on Heptapod Gym with TRL: one rollout per environment session on a running server.
+
+    uv run server &                                   # or the Docker image
+    uv run --group train python train/grpo.py --model Qwen/Qwen3-4B-Instruct-2507 --max-steps 500
+
+LoRA, per the training plan. The defaults are starting points to tune on validation, not results.
+"""
+
+import argparse
+
+import torch
+from datasets import Dataset
+from peft import LoraConfig
+from trl import GRPOConfig, GRPOTrainer
+
+from heptapod_gym.env import MAX_TURNS
+from heptapod_gym.trl_env import HeptapodToolEnv, dataset, heptapod_reward
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--server", default="http://localhost:8000", help="a running Heptapod Gym server")
+    parser.add_argument("--tasks", type=int, default=3000, help="train tasks, taken in split order")
+    parser.add_argument("--max-steps", type=int, default=500)
+    parser.add_argument("--num-generations", type=int, default=8)
+    parser.add_argument("--batch-size", type=int, default=8, help="per device; a multiple of --num-generations")
+    parser.add_argument("--max-completion-length", type=int, default=4096, help="tokens over the whole multi-turn rollout")
+    parser.add_argument("--lr", type=float, default=1e-5)
+    parser.add_argument("--use-vllm", action="store_true")
+    parser.add_argument("--output-dir", default="runs/grpo")
+    args = parser.parse_args()
+
+    trainer = GRPOTrainer(
+        model=args.model,
+        reward_funcs=heptapod_reward,
+        train_dataset=Dataset.from_list(dataset("train", args.tasks)),
+        environment_factory=lambda: HeptapodToolEnv(args.server),
+        peft_config=LoraConfig(r=16, lora_alpha=32, target_modules="all-linear", task_type="CAUSAL_LM"),
+        args=GRPOConfig(
+            output_dir=args.output_dir,
+            max_steps=args.max_steps,
+            learning_rate=args.lr,
+            num_generations=args.num_generations,
+            per_device_train_batch_size=args.batch_size,
+            max_completion_length=args.max_completion_length,
+            max_tool_calling_iterations=MAX_TURNS,
+            use_vllm=args.use_vllm,
+            logging_steps=1,
+            report_to="none",
+            model_init_kwargs={"dtype": torch.bfloat16},
+            # CPU only for smoke tests of the wiring; real runs are on a GPU in bf16.
+            bf16=torch.cuda.is_available(),
+            use_cpu=not torch.cuda.is_available(),
+        ),
+    )
+    trainer.train()
+    trainer.save_model(args.output_dir)
+
+
+if __name__ == "__main__":
+    main()

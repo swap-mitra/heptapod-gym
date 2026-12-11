@@ -27,4 +27,13 @@ heptapod = { git = "https://github.com/swap-mitra/heptapod", rev = "0463a2b2e6bc
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    # Only get_json_schema, to check the TRL tool schemas match Heptapod's (tests/test_trl_env.py).
+    "transformers>=5.2",
+]
+# GRPO training (train/grpo.py). Not installed by default: torch is large and CI does not train.
+train = [
+    "datasets>=5.2",
+    "peft>=0.22",
+    # environment_factory is experimental in TRL; pin until it settles.
+    "trl==1.20.0",
 ]

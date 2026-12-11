@@ -1,0 +1,121 @@
+"""The TRL side of the environment: an `environment_factory` class, its reward function and a
+prompt dataset, for `GRPOTrainer` (trl>=1.20, experimental API):
+
+    trainer = GRPOTrainer(
+        model=...,
+        train_dataset=Dataset.from_list(dataset("train", 3000)),
+        environment_factory=lambda: HeptapodToolEnv("http://localhost:8000"),
+        reward_funcs=heptapod_reward,
+        args=GRPOConfig(max_tool_calling_iterations=MAX_TURNS, ...),
+    )
+
+TRL makes one `HeptapodToolEnv` per rollout and calls `reset(**row)` with the dataset row, so each
+rollout plays the row's task on its own session of a running Heptapod Gym server. Each public
+method is a tool: `crm`, `ticketing` and `inventory` are generated from Heptapod's own adapter
+schemas, so the policy sees in training the tool schemas models see in eval. The model's last
+assistant message is the final answer; `heptapod_reward` sends it to the server, which scores the
+episode. This module does not import TRL.
+"""
+
+import inspect
+from typing import Any
+
+from adapters.crm import CrmAdapter
+from adapters.inventory import InventoryAdapter
+from adapters.ticketing import TicketingAdapter
+from agent.runtime import SYSTEM
+
+from heptapod_gym.client import HeptapodClient
+from heptapod_gym.env import ANSWER_RULE
+from heptapod_gym.server import HeptapodAction
+from heptapod_gym.tasks import tasks
+
+ADAPTERS = (CrmAdapter, TicketingAdapter, InventoryAdapter)
+JSON_TYPES = {"string": str, "integer": int, "number": float, "boolean": bool}
+
+
+class HeptapodToolEnv:
+    """One rollout's session on a Heptapod Gym server. Tool methods are added below the class."""
+
+    def __init__(self, base_url: str) -> None:
+        self._client = HeptapodClient(base_url=base_url).sync()
+        self._client.connect()
+        self._result: float | None = None  # set once the episode is over
+
+    def reset(self, task_id: str, **row: Any) -> None:
+        """Start the row's task. Returns None: the dataset row already holds the prompt."""
+        self._client.reset(task_id=task_id)
+        self._result = None
+
+    # No public close(): TRL turns every public method except reset and get_reward into a tool.
+    def __enter__(self) -> "HeptapodToolEnv":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._client.close()
+
+    def _call(self, tool: str, arguments: dict[str, Any]) -> str:
+        if self._result is not None:
+            return "episode is over: the turn limit was reached"
+        result = self._client.step(HeptapodAction(tool_name=tool, arguments={k: v for k, v in arguments.items() if v is not None}))
+        if result.done:  # the turn limit: the server has already scored the episode
+            self._result = result.reward
+        return result.observation.content
+
+    def _finish(self, answer: str) -> float:
+        if self._result is None:
+            self._result = self._client.step(HeptapodAction(answer=answer)).reward
+        return self._result
+
+
+def _tool_method(adapter: type) -> Any:
+    """A method named after the adapter whose signature, type hints and Google-style docstring
+    make `transformers.utils.get_json_schema` rebuild the adapter's JSON schema."""
+    schema = adapter.input_schema
+    required = schema.get("required", [])
+    params = [inspect.Parameter("self", inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+    annotations: dict[str, Any] = {"return": str}
+    docs = []
+    # Required parameters first, as Python requires.
+    for name, prop in sorted(schema["properties"].items(), key=lambda item: item[0] not in required):
+        annotations[name] = JSON_TYPES[prop["type"]]
+        default = inspect.Parameter.empty if name in required else None
+        params.append(inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, default=default, annotation=annotations[name]))
+        choices = f" (choices: {list(prop['enum'])!r})".replace("'", '"') if "enum" in prop else ""
+        docs.append(f"    {name}: {prop.get('description') or name}{choices}")
+
+    def method(self: HeptapodToolEnv, **arguments: Any) -> str:
+        return self._call(adapter.name, arguments)
+
+    method.__name__ = method.__qualname__ = adapter.name
+    method.__signature__ = inspect.Signature(params, return_annotation=str)
+    method.__annotations__ = annotations
+    method.__doc__ = adapter.description.strip() + "\n\nArgs:\n" + "\n".join(docs) + "\n\nReturns:\n    The AdapterResult as JSON."
+    return method
+
+
+for _adapter in ADAPTERS:
+    setattr(HeptapodToolEnv, _adapter.name, _tool_method(_adapter))
+
+
+def heptapod_reward(completions: list[list[dict[str, Any]]], environments: list[HeptapodToolEnv], **kwargs: Any) -> list[float]:
+    """GRPO reward: the verifier's reward for each rollout. The final answer is the last assistant
+    message; a rollout that ends on a tool call (TRL's iteration cap) answers with nothing."""
+    rewards = []
+    for completion, environment in zip(completions, environments, strict=True):
+        last = completion[-1] if completion else {}
+        answer = (last.get("content") or "") if last.get("role") == "assistant" else ""
+        rewards.append(environment._finish(answer if isinstance(answer, str) else ""))
+    return rewards
+
+
+def dataset(split: str, n: int) -> list[dict[str, Any]]:
+    """The first n tasks of a split as conversational GRPO rows: system prompt, instruction and
+    the task id `reset` receives."""
+    system = SYSTEM + ANSWER_RULE
+    rows = []
+    for task in tasks(split):
+        if len(rows) == n:
+            break
+        rows.append({"prompt": [{"role": "system", "content": system}, {"role": "user", "content": task.instruction}], "task_id": task.id})
+    return rows
