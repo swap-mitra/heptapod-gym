@@ -29,4 +29,6 @@ with HeptapodClient(base_url="http://localhost:8000").sync() as env:
 
 Each step is a tool call (`crm`, `ticketing` or `inventory`, with the tool's `operation` and arguments) or the final answer, which must end with an `ANSWER:` line. The final answer, or the 20-call limit, ends the episode, and the observation carries the reward and the verifier's breakdown.
 
+`openenv validate .` checks the package on Linux: it builds the image and replays `validation/runtime.json`, an oracle episode.
+
 Early development. `spike/tool_route.py` compares two ways of exposing Heptapod's tools through OpenEnv; run it with `uv run python spike/tool_route.py`.

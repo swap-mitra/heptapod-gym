@@ -972,7 +972,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "heptapod", extra = ["mocks"] },
-    { name = "openenv-core" },
+    { name = "openenv" },
 ]
 
 [package.dev-dependencies]
@@ -989,7 +989,7 @@ train = [
 [package.metadata]
 requires-dist = [
     { name = "heptapod", extras = ["mocks"], git = "https://github.com/swap-mitra/heptapod?rev=0463a2b2e6bc3a76c9f323c605ce6d3e9d2e8a99" },
-    { name = "openenv-core", specifier = "==0.3.0" },
+    { name = "openenv", specifier = "==1.0.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -1845,8 +1845,8 @@ wheels = [
 ]
 
 [[package]]
-name = "openenv-core"
-version = "0.3.0"
+name = "openenv"
+version = "1.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
@@ -1854,7 +1854,9 @@ dependencies = [
     { name = "gradio" },
     { name = "httpx" },
     { name = "huggingface-hub" },
+    { name = "jsonschema" },
     { name = "openai" },
+    { name = "packaging" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "requests" },
@@ -1862,12 +1864,13 @@ dependencies = [
     { name = "tomli" },
     { name = "tomli-w" },
     { name = "typer" },
+    { name = "typing-extensions" },
     { name = "uvicorn" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ce/d6/3bebe8afb55fcc3ea9251c4c2dfbab2879e31089bc91a8fe9696e5ce019b/openenv_core-0.3.0.tar.gz", hash = "sha256:c7fee2035badab5be497eb6f4afb2cb417de000f82cc19afd72fb5ec332c431d", size = 164720, upload-time = "2026-05-11T11:37:57.274Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9b/da/8081e7af37486f3b4cfa90d77942af2f34eea7b6db63fa8410c077d223e9/openenv-1.0.0.tar.gz", hash = "sha256:cedc05024fe326468b8cd69f97f42b004463dbf8457396f775830684b1dd404e", size = 780641, upload-time = "2026-12-10T06:37:38.052Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f8/f5/aafa43138589bfd5d369a8d02ea365aae9d6fe55ac0b3894368d6d69bd03/openenv_core-0.3.0-py3-none-any.whl", hash = "sha256:859e875c9d5211b157c30fb9abc681606fcf0bf1b6ffcdf404678992823a1df0", size = 194313, upload-time = "2026-05-11T11:37:55.537Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/06/b802d2dc893d97dd580479ac2473091602a722afe983a33e3bcddcf74c3a/openenv-1.0.0-py3-none-any.whl", hash = "sha256:a5075408c55416fcf2b4a1f6383fe9e3878c467c1ccd69051e712360f286156b", size = 904446, upload-time = "2026-12-10T06:37:36.743Z" },
 ]
 
 [[package]]

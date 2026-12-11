@@ -21,6 +21,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
+      # Package mode: builds the image itself, then runs the runtime checks with validation/runtime.json.
+      - run: uv run --locked openenv validate .
       - run: docker build -t heptapod-gym -f server/Dockerfile .
       - run: docker run -d --name gym -p 8000:8000 heptapod-gym
       - run: curl -sf --retry 30 --retry-all-errors --retry-delay 1 http://localhost:8000/health

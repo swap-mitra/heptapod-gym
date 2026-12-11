@@ -1,6 +1,8 @@
+import json
 import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import uvicorn
@@ -50,6 +52,15 @@ def test_oracle_episode_scores_1_and_a_wrong_answer_scores_0(env):
     env.reset(task_id=TASK)
     final = env.step(HeptapodAction(answer="ANSWER: done"))
     assert final.done and final.reward == 0.0 and final.score["missing_changes"]
+
+
+def test_validation_probe_is_an_oracle_episode(env):
+    # `openenv validate` replays this plan against the image; keep it a full-score episode.
+    plan = json.loads((Path(__file__).parents[1] / "validation" / "runtime.json").read_text())
+    env.reset(seed=plan["reset"]["seed"], episode_id=plan["reset"]["episode_id"], **plan["reset"]["options"])
+    for action in plan["actions"]:
+        obs = env.step(HeptapodAction(**action))
+    assert obs.done and obs.reward == 1.0
 
 
 def test_bad_calls_come_back_as_data(env):

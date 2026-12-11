@@ -9,7 +9,7 @@ requires-python = ">=3.12"
 dependencies = [
     "heptapod[mocks]",
     # Pinned: OpenEnv says its APIs may still change.
-    "openenv-core==0.3.0",
+    "openenv==1.0.0",
 ]
 
 [project.scripts]

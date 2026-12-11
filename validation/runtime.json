@@ -1,0 +1,30 @@
+{
+  "plan_schema_version": "1",
+  "reset": {
+    "episode_id": "heptapod-oracle",
+    "seed": 0,
+    "options": {
+      "task_id": "write/0/10000"
+    }
+  },
+  "actions": [
+    {
+      "tool_name": "crm",
+      "arguments": {
+        "operation": "list_customers"
+      }
+    },
+    {
+      "tool_name": "crm",
+      "arguments": {
+        "operation": "update_customer",
+        "customer_id": "C-3386",
+        "email": "daver.76@mail.example"
+      }
+    },
+    {
+      "arguments": {},
+      "answer": "Updated.\nANSWER: done"
+    }
+  ]
+}
