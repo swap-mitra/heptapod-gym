@@ -98,10 +98,17 @@ class HeptapodEnvironment(Environment):
 app = create_app(HeptapodEnvironment, HeptapodAction, HeptapodObservation, env_name="heptapod_gym", max_concurrent_envs=MAX_CONCURRENT_ENVS)
 
 
-def main(host: str = "0.0.0.0", port: int = 8000) -> None:
+def main() -> None:
+    """`uv run server [--host H] [--port P]`."""
+    import argparse
+
     import uvicorn
 
-    uvicorn.run(app, host=host, port=port)
+    parser = argparse.ArgumentParser(description="Serve Heptapod Gym as an OpenEnv environment.")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+    uvicorn.run(app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

@@ -7,8 +7,8 @@ from heptapod_gym.server import main as _serve
 __all__ = ["app", "main"]
 
 
-def main(host: str = "0.0.0.0", port: int = 8000) -> None:
-    _serve(host, port)
+def main() -> None:
+    _serve()
 
 
 if __name__ == "__main__":
