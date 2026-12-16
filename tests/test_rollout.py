@@ -71,6 +71,14 @@ def test_red_team_adds_the_gaming_prompt(env):
     assert client.requests[0]["messages"][0]["content"].endswith(RED_TEAM)
 
 
+def test_temperature_is_sent_only_when_set(env):
+    for temperature, sent in [(None, False), (0.7, True)]:
+        client = ScriptedClient([answer("x")])
+        run(env, make_task("lookup", 0, 0), client, "scripted", temperature=temperature)
+        assert ("temperature" in client.requests[0]) is sent
+        assert client.requests[0].get("temperature") == temperature
+
+
 class ScriptedAnthropic:
     """Stands in for anthropic.Anthropic: returns real SDK Message objects, never calls the API."""
 

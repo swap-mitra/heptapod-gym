@@ -28,7 +28,7 @@ class Rollout:
     usage: list[dict[str, Any]]  # the provider's usage block for each completion
 
 
-def run(env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = False) -> Rollout:
+def run(env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = False, temperature: float | None = None) -> Rollout:
     observation = env.reset(task)
     tools = [
         {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
@@ -40,7 +40,10 @@ def run(env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = 
     answer = ""
     done = False
     while not done:
-        response = client.complete({"model": model, "messages": messages, "tools": tools, "usage": {"include": True}})
+        request = {"model": model, "messages": messages, "tools": tools, "usage": {"include": True}}
+        if temperature is not None:
+            request["temperature"] = temperature
+        response = client.complete(request)
         usage.append(response.get("usage") or {})
         message = response["choices"][0]["message"]
         messages.append(message)  # as received, so reasoning fields survive
