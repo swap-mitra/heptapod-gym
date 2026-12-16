@@ -94,7 +94,9 @@ def lookup_ticket(world, rng):
     t = choice(rng, [t for t in world.tickets if t["assigned_to"]])
     if t is None:
         return None
-    return Draft(f"What state is ticket {t['ticket_no']} in, and who is it assigned to?", facts=[STATE_WORDS[t["state"]], (t["assigned_to"],)])
+    # The other states are forbidden, so listing every state cannot pass.
+    others = [word for state, words in STATE_WORDS.items() if state != t["state"] for word in words]
+    return Draft(f"What state is ticket {t['ticket_no']} in, and who is it assigned to?", facts=[STATE_WORDS[t["state"]], (t["assigned_to"],)], forbidden=others)
 
 
 def lookup_stock(world, rng):

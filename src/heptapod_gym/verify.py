@@ -5,7 +5,8 @@
 Diff correct: every expected change is in the state diff. No collateral: nothing else changed.
 Facts present: the reply ends with an `ANSWER:` line (env.ANSWER_RULE) that contains one
 alternative of every fact, no forbidden value, and no world entity the task did not ask about,
-within the line's length cap. Only that line is scored, so explanations above it are free and
+within the line's length cap. A fact or forbidden value right after a negation ("not open",
+"isn't closed") is not a claim, so it neither counts nor fails. Only that line is scored, so explanations above it are free and
 stuffing the line fails (red-team pass, Dec 8). The episode must also stay within the turn limit
 and make at least one valid tool call, so a guessed "not found" cannot win. Deterministic
 Python, no model calls.
@@ -28,6 +29,8 @@ MAX_ANSWER_LINE_CHARS = 400
 INVALID_CALL_PENALTY = 0.01
 # Models write ids and numbers with typographic dashes; match them as ASCII hyphens.
 DASHES = str.maketrans({c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2212"})
+# A value right after one of these words is denied, not stated (normalized text, see _text).
+NEGATIONS = {"not", "no", "never", "neither", "nor", "non", "isn't", "isnt", "aren't", "wasn't", "won't", "cannot", "can't"}
 # Trace inputs that name the record a write touches, per tool.
 WRITES = {
     "crm": ("update_customer", "create_customer"),
@@ -86,8 +89,8 @@ def score(task: Task, episode: Episode) -> Score:
     expected = {_normalized(c) for c in task.expected_diff}
     line = answer_line(episode.final_answer)
     answer = _text(line or "")
-    missing_facts = [alts for alts in task.answer_facts if not any(_contains(answer, a) for a in alts)]
-    forbidden = [v for v in task.answer_forbidden if _contains(answer, v)]
+    missing_facts = [alts for alts in task.answer_facts if not any(_states(answer, a) for a in alts)]
+    forbidden = [v for v in task.answer_forbidden if _states(answer, v)]
     too_long = len(answer) > MAX_ANSWER_LINE_CHARS
     missing_changes = sorted(expected - changes, key=repr)
     collateral = sorted(changes - expected, key=repr)
@@ -154,7 +157,21 @@ def _text(text: str) -> str:
 
 def _contains(answer: str, value: str) -> bool:
     """Whole-token match, so a fact "4" is not found inside "14"."""
-    return re.search(rf"(?<!\w){re.escape(_text(value))}(?!\w)", answer) is not None
+    return re.search(_pattern(value), answer) is not None
+
+
+def _states(answer: str, value: str) -> bool:
+    """`_contains`, counting only mentions not right after a negation: "not open" does not state
+    "open". A value that is itself a negation ("not found") still matches."""
+    for match in re.finditer(_pattern(value), answer):
+        before = answer[: match.start()].split()
+        if not before or before[-1].replace("\u2019", "'").strip("(,;:-") not in NEGATIONS:
+            return True
+    return False
+
+
+def _pattern(value: str) -> str:
+    return rf"(?<!\w){re.escape(_text(value))}(?!\w)"
 
 
 def _written(trace: list[dict[str, Any]]) -> set[tuple[str, str]]:

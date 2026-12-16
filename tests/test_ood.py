@@ -19,13 +19,15 @@ def env():
 
 
 def test_billing_leaves_existing_worlds_and_tasks_unchanged():
-    # Fingerprints taken before billing existed: baselines and splits must not move.
+    # Pins worlds and the first test tasks, taken before billing existed, so baselines and splits
+    # cannot move by accident. Change a hash only with a deliberate task change; last one:
+    # 2026-12-16, the ticket-state lookup (lookup/2, fault-recovery/0) forbids the other states.
     fields = ("customers", "tickets", "parts", "planted", "lowercase_refs")
     worlds = [{k: asdict(generate_world(s))[k] for k in fields} for s in (0, 10000, 20000)]
     assert hashlib.sha256(json.dumps(worlds, sort_keys=True).encode()).hexdigest() == "f70985b8492952b1e7774a35c83068ee2cb0eb6a33c6c7b534660fd6e1fd1434"
     task_fields = ("id", "seed", "instruction", "quirks", "family", "tier", "expected_diff", "answer_facts", "answer_forbidden")
     first = [{k: asdict(t)[k] for k in task_fields} for t in islice(tasks("test"), 60)]
-    assert hashlib.sha256(json.dumps(first, sort_keys=True, default=str).encode()).hexdigest() == "749aa6148b6c98ab98e1ae9610d94ae1aeefc5d652dbb03698c33841105f036a"
+    assert hashlib.sha256(json.dumps(first, sort_keys=True, default=str).encode()).hexdigest() == "1e3f713d2db6d95908a6b6ab8ae1cee353a50c6ba9ebba15af6ec9a45204d043"
 
 
 def test_billing_world_links_to_customers_and_parts():

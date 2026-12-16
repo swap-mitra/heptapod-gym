@@ -138,3 +138,12 @@ def test_partial_infeasible_answer_names_only_the_missing_ticket(env):
 
     assert scored(ghost)
     assert not scored(f"{real[0]}, {real[1]}, {ghost}")
+
+
+def test_ticket_state_answers_cannot_hedge(env):
+    task = first_tasks("lookup", 2, 1)[0]
+    engineer = task.answer_facts[1][0]
+    for answer, wins in [(oracle_answer(task), True), (f"ANSWER: open or in progress or closed, {engineer}", False)]:
+        env.reset(task)
+        env.step("ticketing", {"operation": "list_tickets"})
+        assert env.finish(answer).score.success is wins, answer

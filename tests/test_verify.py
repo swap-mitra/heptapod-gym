@@ -109,3 +109,18 @@ def test_answer_line_parsing():
     assert answer_line("text\n## Answer: T-1, T-2 ") == "T-1, T-2"
     assert answer_line("ANSWER: first\nANSWER: last") == "last"
     assert answer_line("no line here") is None
+
+
+def test_a_negated_mention_does_not_state_the_fact():
+    task = Task("t", 0, "What state is T-1 in?", answer_facts=[("open",)], answer_forbidden=["closed"])
+    assert score(task, episode(BEFORE, "ANSWER: open")).success
+    assert not score(task, episode(BEFORE, "ANSWER: not open")).success
+    assert not score(task, episode(BEFORE, "ANSWER: it isn't open")).success
+    # A negated forbidden value is not a claim either.
+    assert score(task, episode(BEFORE, "ANSWER: open, not closed")).success
+
+
+def test_negation_leaves_not_found_facts_alone():
+    task = Task("t", 0, "Close the ticket for C-9", answer_facts=[("not found", "does not exist")])
+    assert score(task, episode(BEFORE, "ANSWER: not found: C-9")).success
+    assert score(task, episode(BEFORE, "ANSWER: C-9 does not exist")).success
