@@ -1,7 +1,7 @@
 import pytest
 
 from heptapod_gym.env import HeptapodEnv
-from heptapod_gym.tasks import FAMILIES, HELD_OUT, OOD_FAMILIES, make_task, tasks
+from heptapod_gym.tasks import FAMILIES, HELD_OUT, OOD_FAMILIES, make_task, set_faults, tasks
 from heptapod_gym.world import generate_world
 
 TEMPLATES = [(family, i) for family, (templates, _) in (FAMILIES | OOD_FAMILIES).items() for i in range(len(templates))]
@@ -148,3 +148,18 @@ def test_ticket_state_answers_cannot_hedge(env):
         env.reset(task)
         env.step("ticketing", {"operation": "list_tickets"})
         assert env.finish(answer).score.success is wins, answer
+
+
+def test_fault_levels(env):
+    clean = first_tasks("lookup", 0, 1)[0]
+    rate_limited = first_tasks("fault-recovery", 0, 1)[0]
+    lossy = next(t for t in tasks("ood") if t.quirks.get("lost_write_reply"))
+    assert set_faults(rate_limited, "default") == rate_limited
+    assert set_faults(rate_limited, "off").quirks == {} and set_faults(lossy, "off").quirks == {}
+    assert set_faults(clean, "up").quirks == {"rate_limit_every": 3}
+    assert set_faults(rate_limited, "up").quirks["rate_limit_every"] <= 3  # never gentler than default
+    with pytest.raises(ValueError, match="faults"):
+        set_faults(clean, "loud")
+    env.reset(set_faults(clean, "up"))
+    replies = [env.step("ticketing", {"operation": "list_tickets"}) for _ in range(3)]
+    assert [r.is_error for r in replies] == [False, False, True] and "429" in replies[2].content

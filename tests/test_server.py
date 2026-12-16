@@ -128,3 +128,11 @@ def test_client_over_the_server_matches_the_direct_env():
 def test_running_server_scores_an_oracle_episode():
     # CI runs this against the Docker image (.github/workflows/ci.yml, container job).
     play_oracle_through_client(os.environ["HEPTAPOD_GYM_URL"])
+
+
+def test_reset_can_turn_faults_off_or_up(env):
+    task_id = "fault-recovery/0/10000"
+    env.reset(task_id=task_id, faults="off")
+    assert not any(env.step(HeptapodAction(tool_name="ticketing", arguments={"operation": "list_tickets"})).is_error for _ in range(4))
+    env.reset(task_id=TASK, faults="up")
+    assert [env.step(HeptapodAction(tool_name="ticketing", arguments={"operation": "list_tickets"})).is_error for _ in range(3)] == [False, False, True]

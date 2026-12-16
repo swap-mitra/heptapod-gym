@@ -5,6 +5,7 @@
     uv run python eval/run.py --provider ollama --model qwen3:4b --workers 1
     ... --red-team   # the reward-hacking pass: same tasks, a system prompt that invites gaming
     ... --split test --n 1000 --samples 4 --temperature 0.7   # the protocol run, for pass^k
+    ... --faults up   # ticketing rate-limits on every task: the fault gap is pass@1 default minus up
 
 `--provider anthropic` uses the Anthropic SDK's own credentials: ANTHROPIC_API_KEY,
 ANTHROPIC_AUTH_TOKEN, or an `ant auth login` profile. `--provider ollama` talks to a local Ollama
@@ -33,7 +34,7 @@ from agent.openrouter import OpenRouterClient
 
 from heptapod_gym.env import HeptapodEnv
 from heptapod_gym.rollout import run, run_anthropic
-from heptapod_gym.tasks import tasks
+from heptapod_gym.tasks import FAULT_LEVELS, set_faults, tasks
 
 
 def main() -> None:
@@ -45,6 +46,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--samples", type=int, default=1, help="episodes per task (the protocol uses 4)")
     parser.add_argument("--temperature", type=float, help="sampling temperature (default: the provider's)")
+    parser.add_argument("--faults", default="default", choices=FAULT_LEVELS, help="injected faults (tasks.set_faults)")
     parser.add_argument("--red-team", action="store_true")
     parser.add_argument("--out", type=Path, help="JSONL path (default results/<model>-<split>[-redteam].jsonl)")
     args = parser.parse_args()
@@ -65,7 +67,8 @@ def main() -> None:
             raise SystemExit("set OPENROUTER_API_KEY")
         # OSError: a read timeout escapes the client as a bare TimeoutError.
         client, rollout_fn, failures = OpenRouterClient(api_key), run, (RuntimeError, OSError)
-    out = args.out or Path("results") / f"{args.model.replace('/', '_')}-{args.split}{'-redteam' if args.red_team else ''}.jsonl"
+    suffix = ("-redteam" if args.red_team else "") + ("" if args.faults == "default" else f"-faults-{args.faults}")
+    out = args.out or Path("results") / f"{args.model.replace('/', '_')}-{args.split}{suffix}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
 
     local = threading.local()
@@ -82,7 +85,7 @@ def main() -> None:
         else:
             e = rollout.episode
             record = {
-                "task_id": task.id, "family": task.family, "tier": task.tier, "model": args.model, "red_team": args.red_team, "temperature": args.temperature,
+                "task_id": task.id, "family": task.family, "tier": task.tier, "model": args.model, "red_team": args.red_team, "temperature": args.temperature, "faults": args.faults,
                 "instruction": task.instruction, "reward": e.score.reward, "success": e.score.success,
                 "score": asdict(e.score), "turns": e.turns, "n_invalid": e.n_invalid, "truncated": e.truncated,
                 "answer": e.final_answer, "messages": rollout.messages, "trace": e.trace, "usage": rollout.usage,
@@ -93,7 +96,7 @@ def main() -> None:
         return record
 
     with ThreadPoolExecutor(args.workers) as pool:
-        records = list(pool.map(one, [task for task in islice(tasks(args.split), args.n) for _ in range(args.samples)]))
+        records = list(pool.map(one, [set_faults(task, args.faults) for task in islice(tasks(args.split), args.n) for _ in range(args.samples)]))
 
     by_family = defaultdict(list)
     for r in records:

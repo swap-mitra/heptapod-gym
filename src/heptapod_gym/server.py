@@ -19,7 +19,7 @@ from openenv.core.env_server.types import Action, Observation, State
 from pydantic import Field, model_validator
 
 from heptapod_gym.env import Episode, HeptapodEnv
-from heptapod_gym.tasks import sample_task, task_by_id
+from heptapod_gym.tasks import sample_task, set_faults, task_by_id
 
 # Each session owns its own mock stack on free ports and shares nothing mutable with others.
 MAX_CONCURRENT_ENVS = 64
@@ -62,9 +62,12 @@ class HeptapodEnvironment(Environment):
         self._state = HeptapodState()
         self._done = True
 
-    def reset(self, seed: int | None = None, episode_id: str | None = None, task_id: str | None = None, split: str = "train", **kwargs: Any) -> HeptapodObservation:
-        """Start an episode on `task_id`, or on a task sampled from `split` by `seed`."""
-        task = task_by_id(task_id) if task_id else sample_task(split, seed)
+    def reset(
+        self, seed: int | None = None, episode_id: str | None = None, task_id: str | None = None, split: str = "train", faults: str = "default", **kwargs: Any
+    ) -> HeptapodObservation:
+        """Start an episode on `task_id`, or on a task sampled from `split` by `seed`, at a fault
+        level (`tasks.set_faults`: off, default or up)."""
+        task = set_faults(task_by_id(task_id) if task_id else sample_task(split, seed), faults)
         observation = self._env.reset(task)
         self._state = HeptapodState(episode_id=episode_id or str(uuid4()), step_count=0, task_id=task.id)
         self._done = False

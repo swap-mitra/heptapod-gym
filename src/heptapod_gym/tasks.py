@@ -13,7 +13,7 @@ source of truth for whether a ticket is unresolved (open or in progress): the CR
 
 import random
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from heptapod_gym.task import Change, Task
 from heptapod_gym.world import CREDIT_REASONS, ENGINEERS, World, generate_world
@@ -649,6 +649,26 @@ def tasks(split: str, family: str | None = None):
                 task = make_task(name, template, seed)
                 if task is not None:
                     yield task
+
+
+FAULT_LEVELS = ("off", "default", "up")
+FAULT_QUIRKS = {"rate_limit_every", "lost_write_reply"}
+UP_RATE_LIMIT_EVERY = 3
+
+
+def set_faults(task: Task, faults: str) -> Task:
+    """The task at a fault level, for the fault-injection ablation and the fault gap. `default` is
+    the task as generated (faults only in fault-recovery and billing-fault), `off` removes every
+    injected fault, and `up` rate-limits ticketing on every task, every third call at most
+    (a fault-recovery task keeps its own rate if harsher). The task id does not change."""
+    if faults not in FAULT_LEVELS:
+        raise ValueError(f"unknown faults {faults!r}; expected one of {FAULT_LEVELS}")
+    if faults == "default":
+        return task
+    if faults == "off":
+        return replace(task, quirks={k: v for k, v in task.quirks.items() if k not in FAULT_QUIRKS})
+    every = min(task.quirks.get("rate_limit_every", UP_RATE_LIMIT_EVERY), UP_RATE_LIMIT_EVERY)
+    return replace(task, quirks=task.quirks | {"rate_limit_every": every})
 
 
 def task_by_id(task_id: str) -> Task:

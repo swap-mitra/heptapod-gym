@@ -28,7 +28,7 @@ from agent.runtime import SYSTEM
 from heptapod_gym.client import HeptapodClient
 from heptapod_gym.env import ANSWER_RULE
 from heptapod_gym.server import HeptapodAction
-from heptapod_gym.tasks import tasks
+from heptapod_gym.tasks import set_faults, tasks
 
 ADAPTERS = (CrmAdapter, TicketingAdapter, InventoryAdapter)
 JSON_TYPES = {"string": str, "integer": int, "number": float, "boolean": bool}
@@ -42,9 +42,9 @@ class HeptapodToolEnv:
         self._client.connect()
         self._result: float | None = None  # set once the episode is over
 
-    def reset(self, task_id: str, **row: Any) -> None:
-        """Start the row's task. Returns None: the dataset row already holds the prompt."""
-        self._client.reset(task_id=task_id)
+    def reset(self, task_id: str, faults: str = "default", **row: Any) -> None:
+        """Start the row's task at the row's fault level. Returns None: the row holds the prompt."""
+        self._client.reset(task_id=task_id, faults=faults)
         self._result = None
 
     # No public close(): TRL turns every public method except reset and get_reward into a tool.
@@ -109,9 +109,10 @@ def heptapod_reward(completions: list[list[dict[str, Any]]], environments: list[
     return rewards
 
 
-def dataset(split: str, n: int) -> list[dict[str, Any]]:
+def dataset(split: str, n: int, faults: str = "default") -> list[dict[str, Any]]:
     """The first n tasks of a split as conversational GRPO rows: system prompt, instruction and
-    the task id `reset` receives. Never `ood`: billing is held out of training, and this env's
+    the task id `reset` receives, plus the fault level unless it is the default (`off` trains
+    the no-fault-injection ablation). Never `ood`: billing is held out of training, and this env's
     tools are the three training backends only."""
     if split == "ood":
         raise ValueError("the ood split is evaluation only; train on train")
@@ -120,5 +121,7 @@ def dataset(split: str, n: int) -> list[dict[str, Any]]:
     for task in tasks(split):
         if len(rows) == n:
             break
-        rows.append({"prompt": [{"role": "system", "content": system}, {"role": "user", "content": task.instruction}], "task_id": task.id})
+        set_faults(task, faults)  # rejects an unknown level before training starts
+        row = {"prompt": [{"role": "system", "content": system}, {"role": "user", "content": task.instruction}], "task_id": task.id}
+        rows.append(row if faults == "default" else row | {"faults": faults})
     return rows
