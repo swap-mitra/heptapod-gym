@@ -4,7 +4,7 @@ import anthropic
 import pytest
 
 from heptapod_gym.env import ANSWER_RULE, MAX_TURNS, HeptapodEnv
-from heptapod_gym.rollout import RED_TEAM, run, run_anthropic
+from heptapod_gym.rollout import MAX_TOKENS, RED_TEAM, run, run_anthropic
 from heptapod_gym.tasks import make_task
 
 
@@ -77,6 +77,7 @@ def test_temperature_is_sent_only_when_set(env):
         run(env, make_task("lookup", 0, 0), client, "scripted", temperature=temperature)
         assert ("temperature" in client.requests[0]) is sent
         assert client.requests[0].get("temperature") == temperature
+        assert client.requests[0]["max_tokens"] == MAX_TOKENS
 
 
 class ScriptedAnthropic:

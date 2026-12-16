@@ -28,6 +28,12 @@ class Rollout:
     usage: list[dict[str, Any]]  # the provider's usage block for each completion
 
 
+# Output cap per completion, thinking included. Without one OpenRouter reserves credit for the
+# model's whole output limit on every request in flight, and refuses requests (HTTP 402) once those
+# reservations pass the balance.
+MAX_TOKENS = 16_000
+
+
 def run(env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = False, temperature: float | None = None) -> Rollout:
     observation = env.reset(task)
     tools = [
@@ -40,7 +46,7 @@ def run(env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = 
     answer = ""
     done = False
     while not done:
-        request = {"model": model, "messages": messages, "tools": tools, "usage": {"include": True}}
+        request = {"model": model, "messages": messages, "tools": tools, "max_tokens": MAX_TOKENS, "usage": {"include": True}}
         if temperature is not None:
             request["temperature"] = temperature
         response = client.complete(request)
@@ -73,7 +79,7 @@ def run_anthropic(env: HeptapodEnv, task: Task, client: Any, model: str, red_tea
     log: list[dict[str, Any]] = [{"role": "system", "content": system}, *messages]
     usage = []
     while True:
-        response = client.messages.create(model=model, max_tokens=16000, system=system, tools=observation.tools, messages=messages)
+        response = client.messages.create(model=model, max_tokens=MAX_TOKENS, system=system, tools=observation.tools, messages=messages)
         usage.append(response.usage.model_dump())
         # Full content, not just text: thinking and tool_use blocks go back as returned.
         messages.append({"role": "assistant", "content": response.content})
