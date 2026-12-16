@@ -3,7 +3,10 @@ import random
 
 import pytest
 
+from core import auth
+
 from heptapod_gym.env import MAX_TURNS, HeptapodEnv, Task
+from heptapod_gym.tasks import tasks
 from heptapod_gym.world import generate_world
 
 
@@ -105,3 +108,19 @@ def run_random_episodes(n: int) -> None:
 
 def test_random_episodes_run_without_errors():
     run_random_episodes(30)
+
+
+def test_a_token_cached_for_a_reused_port_is_not_sent(env, monkeypatch):
+    # Ports get reused across episodes. Simulate the worst case: right after each mock starts,
+    # Heptapod's token cache already holds a token for its address that this server never issued.
+    serve = HeptapodEnv._serve
+
+    def serve_on_a_reused_port(self, app):
+        url = serve(self, app)
+        auth._tokens[(url + "/oauth/token", "heptapod-agent")] = ("issued-by-a-dead-server", float("inf"))
+        return url
+
+    monkeypatch.setattr(HeptapodEnv, "_serve", serve_on_a_reused_port)
+    env.reset(next(t for t in tasks("ood")))
+    assert not env.step("inventory", {"operation": "list_parts"}).is_error
+    assert not env.step("billing", {"operation": "list_invoices"}).is_error

@@ -45,10 +45,11 @@ def oracle_writes(env, task):
     for tool, args in calls:
         # Same arguments, same idempotency key: a retry after a 429 or a lost billing reply is safe.
         for _ in range(3):
-            if not env.step(tool, args).is_error:
+            result = env.step(tool, args)
+            if not result.is_error:
                 break
         else:
-            raise AssertionError(f"oracle write failed: {tool} {args}")
+            raise AssertionError(f"oracle write failed: {tool} {args}: {result.content}")
 
 
 def oracle_answer(task):

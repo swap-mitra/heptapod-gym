@@ -27,6 +27,7 @@ from adapters.crm import CrmAdapter
 from adapters.inventory import InventoryAdapter
 from adapters.ticketing import TicketingAdapter
 from agent.runtime import SYSTEM
+from core import auth
 from core.adapter import AdapterResult
 from core.registry import Registry
 from mocks.billing_service import app as billing_mock
@@ -137,6 +138,7 @@ class HeptapodEnv:
             )
             self._urls["billing"] = self._serve(lose_first_write_reply(app) if task.quirks.get("lost_write_reply") else app)
             adapters.append(BillingAdapter(self._urls["billing"]))
+        forget_tokens(self._urls.values())
         self._registry = Registry(adapters)
         self._operations = {t["name"]: t["input_schema"]["properties"]["operation"]["enum"] for t in self._registry.tools()}
         self._task = task
@@ -214,6 +216,19 @@ class HeptapodEnv:
             with urllib.request.urlopen(f"{url}/_gym/state", timeout=10) as response:
                 state[name] = json.load(response)
         return state
+
+
+def forget_tokens(urls) -> None:
+    """Drop OAuth2 tokens Heptapod's auth layer cached for these mock addresses. A new mock can
+    get a port an earlier episode's mock used, and that server's token is still cached (Heptapod
+    keys the cache by token URL); sent to the new server it is a 401 on every call. No live server
+    shares a port, so anything cached for one came from a dead server.
+    ponytail: uses Heptapod's private `core.auth._tokens`, as its own tests do; switch to a public
+    hook if Heptapod adds one."""
+    token_urls = {url + "/oauth/token" for url in urls}
+    for key in list(auth._tokens):  # list(): other sessions' threads may add tokens meanwhile
+        if key[0] in token_urls:
+            auth._tokens.pop(key, None)
 
 
 def lose_first_write_reply(app):
