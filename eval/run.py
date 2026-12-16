@@ -36,7 +36,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--provider", default="openrouter", choices=["openrouter", "anthropic", "ollama"])
     parser.add_argument("--model", required=True, help="model id on the chosen provider")
-    parser.add_argument("--split", default="validation", choices=["train", "validation", "test"])
+    parser.add_argument("--split", default="validation", choices=["train", "validation", "test", "ood"])
     parser.add_argument("--n", type=int, default=200, help="number of tasks, taken in split order (all families per seed)")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--red-team", action="store_true")

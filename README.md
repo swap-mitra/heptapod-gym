@@ -31,6 +31,8 @@ Each step is a tool call (`crm`, `ticketing` or `inventory`, with the tool's `op
 
 `openenv validate .` checks the package on Linux: it builds the image and replays `validation/runtime.json`, an oracle episode.
 
+Tasks come in four splits by world seed: `train`, `validation`, `test` (which adds held-out templates), and `ood`. The `ood` split adds a fourth backend, billing (REST, OAuth2, amounts in cents, caller-supplied idempotency keys), that no other split ever uses, to test transfer to a system the policy never trained on. It includes a fault where a credit note goes through but its reply is lost, so only a retry with the same idempotency key is safe. `uv run python eval/run.py --split ood ...` scores a model on it.
+
 To train or evaluate with it:
 
 - **TRL**: `train/grpo.py` trains a policy with `GRPOTrainer`'s `environment_factory` (`heptapod_gym.trl_env`). Install the extra dependencies with `uv sync --group train`.

@@ -8,10 +8,10 @@ from typing import Any
 class Change:
     """One field of one backend record, as it must read after the episode.
 
-    `key` is a CRM customer id, a ticket number, or `PART@WAREHOUSE` for stock at one
-    warehouse (whose field is `quantityOnHand`)."""
+    `key` is a CRM customer id, a ticket number, `PART@WAREHOUSE` for stock at one
+    warehouse (whose field is `quantityOnHand`), or a billing invoice or credit note id."""
 
-    system: str  # crm | ticketing | inventory
+    system: str  # crm | ticketing | inventory | billing
     key: str
     field: str
     value: Any
@@ -29,3 +29,4 @@ class Task:
     # Each fact is a tuple of acceptable alternatives; the answer must contain one of each.
     answer_facts: list[tuple[str, ...]] = field(default_factory=list)
     answer_forbidden: list[str] = field(default_factory=list)  # values the answer must not contain
+    ood: bool = False  # a billing task: the episode adds the held-out billing backend

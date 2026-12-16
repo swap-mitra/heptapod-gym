@@ -1,13 +1,15 @@
 """HeptapodEnv: one task in one fresh world, framework-free so it can be tested without OpenEnv.
 
 `reset(task)` generates the world from `task.seed`, starts the three Heptapod mocks on free
-local ports with that world and the task's quirks, and returns what the model sees: Heptapod's
+local ports with that world and the task's quirks (plus billing, the held-out fourth backend,
+for OOD tasks only), and returns what the model sees: Heptapod's
 system prompt, the instruction and the tool schemas. `step()` routes one tool call through
 Heptapod's `Registry`. `finish()` snapshots backend state and returns the episode record the
 verifier scores.
 
 Faults the model sees: ticketing 429s (adapter retries are off unless a task sets
-`retry_attempts`), SOAP faults, 404s and bad arguments, all as failed `AdapterResult`s. Token
+`retry_attempts`), SOAP faults, 404s and bad arguments, all as failed `AdapterResult`s; on OOD
+tasks with `lost_write_reply`, a billing write that went through but answered 504. Token
 expiry and pagination stay absorbed by Heptapod, by design.
 """
 
@@ -20,12 +22,14 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 import uvicorn
+from adapters.billing import BillingAdapter
 from adapters.crm import CrmAdapter
 from adapters.inventory import InventoryAdapter
 from adapters.ticketing import TicketingAdapter
 from agent.runtime import SYSTEM
 from core.adapter import AdapterResult
 from core.registry import Registry
+from mocks.billing_service import app as billing_mock
 from mocks.crm_service import app as crm_mock
 from mocks.inventory_service import app as inventory_mock
 from mocks.ticketing_service import app as ticketing_mock
@@ -47,7 +51,7 @@ ANSWER_RULE = (
     "it cannot be done for another reason, give the reason in a few words. If the request is "
     "ambiguous, change nothing and list every candidate id."
 )
-QUIRKS = {"rate_limit_every", "token_ttl", "retry_attempts"}
+QUIRKS = {"rate_limit_every", "token_ttl", "retry_attempts", "lost_write_reply"}
 # Throwaway fixture credentials, the same values as Heptapod's .env.example. Heptapod's auth
 # layer reads secrets from env, so they are set there too.
 CREDENTIALS = {
@@ -56,6 +60,8 @@ CREDENTIALS = {
     "TICKETING_PASSWORD": "ticketing-dev-pass",
     "INVENTORY_CLIENT_ID": "heptapod-agent",
     "INVENTORY_CLIENT_SECRET": "inventory-dev-secret",
+    "BILLING_CLIENT_ID": "heptapod-agent",
+    "BILLING_CLIENT_SECRET": "billing-dev-secret",
 }
 
 
@@ -120,11 +126,18 @@ class HeptapodEnv:
                 gym=True,
             )),
         }
-        self._registry = Registry([
+        adapters = [
             CrmAdapter(self._urls["crm"]),
             TicketingAdapter(self._urls["ticketing"], retry_attempts=task.quirks.get("retry_attempts", 1)),
             InventoryAdapter(self._urls["inventory"]),
-        ])
+        ]
+        if task.ood:
+            app = billing_mock.create_app(
+                client_id=os.environ["BILLING_CLIENT_ID"], client_secret=os.environ["BILLING_CLIENT_SECRET"], seed=world.billing, gym=True,
+            )
+            self._urls["billing"] = self._serve(lose_first_write_reply(app) if task.quirks.get("lost_write_reply") else app)
+            adapters.append(BillingAdapter(self._urls["billing"]))
+        self._registry = Registry(adapters)
         self._operations = {t["name"]: t["input_schema"]["properties"]["operation"]["enum"] for t in self._registry.tools()}
         self._task = task
         self._state_before = self._snapshot()
@@ -201,3 +214,30 @@ class HeptapodEnv:
             with urllib.request.urlopen(f"{url}/_gym/state", timeout=10) as response:
                 state[name] = json.load(response)
         return state
+
+
+def lose_first_write_reply(app):
+    """Wrap the billing mock so its first successful write is applied but answered with a 504,
+    as a gateway that timed out after the backend committed. Only a retry with the same
+    idempotency key is safe; a new key writes twice. Gym-side: Heptapod's mock is unchanged."""
+    lost = False
+
+    async def wrapped(scope, receive, send):
+        nonlocal lost
+        if lost or scope["type"] != "http" or scope["method"] != "POST" or scope["path"] == "/oauth/token":
+            return await app(scope, receive, send)
+        held = []
+
+        async def hold(message):
+            held.append(message)
+
+        await app(scope, receive, hold)
+        if held[0]["status"] >= 400:
+            for message in held:
+                await send(message)
+            return
+        lost = True
+        await send({"type": "http.response.start", "status": 504, "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": b'{"detail": "gateway timeout"}'})
+
+    return wrapped

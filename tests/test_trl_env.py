@@ -67,6 +67,12 @@ def test_dataset_rows_hold_the_prompt_and_task_id():
     assert user == {"role": "user", "content": task_by_id("lookup/0/10000").instruction}
 
 
+def test_dataset_refuses_the_ood_split():
+    # Billing is held out of training, and the TRL env has no billing tool.
+    with pytest.raises(ValueError, match="ood"):
+        dataset("ood", 1)
+
+
 def test_oracle_rollout_scores_1(env):
     change = task_by_id(TASK).expected_diff[0]
     assert env.reset(prompt=[], task_id=TASK) is None  # the prompt is already in the dataset row

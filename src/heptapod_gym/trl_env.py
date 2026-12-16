@@ -111,7 +111,10 @@ def heptapod_reward(completions: list[list[dict[str, Any]]], environments: list[
 
 def dataset(split: str, n: int) -> list[dict[str, Any]]:
     """The first n tasks of a split as conversational GRPO rows: system prompt, instruction and
-    the task id `reset` receives."""
+    the task id `reset` receives. Never `ood`: billing is held out of training, and this env's
+    tools are the three training backends only."""
+    if split == "ood":
+        raise ValueError("the ood split is evaluation only; train on train")
     system = SYSTEM + ANSWER_RULE
     rows = []
     for task in tasks(split):

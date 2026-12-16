@@ -16,10 +16,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from heptapod_gym.task import Change, Task
-from heptapod_gym.world import ENGINEERS, World, generate_world
+from heptapod_gym.world import CREDIT_REASONS, ENGINEERS, World, generate_world
 
 HELD_OUT = (2, 3)
-SPLITS = {"train": range(0, 10_000), "validation": range(10_000, 10_500), "test": range(20_000, 21_000)}
+# `ood` holds only the billing families (OOD_FAMILIES), and no other split ever does.
+SPLITS = {"train": range(0, 10_000), "validation": range(10_000, 10_500), "test": range(20_000, 21_000), "ood": range(30_000, 30_500)}
 # Distinct parts a stock audit may touch: with list calls, at most half the turn limit.
 MAX_AUDIT_PARTS = 7
 NOT_FOUND = ("not found", "no customer", "no ticket", "no such", "does not exist", "doesn't exist", "could not find", "couldn't find", "unable to find", "no record")
@@ -453,6 +454,136 @@ def long_reassign(world, rng):
     )
 
 
+# --- OOD: billing, the held-out backend (never in training worlds) -------------------------
+
+
+def dollars(minor: int) -> tuple[str, ...]:
+    """An amount in minor units as the dollar strings an answer may use: 1234.50, 1,234.50."""
+    return tuple(dict.fromkeys([f"{minor / 100:.2f}", f"{minor / 100:,.2f}"]))
+
+
+def amount_due(world: World, invoice: dict) -> int:
+    total = sum(line["quantity"] * line["unit_price_minor"] for line in invoice["lines"])
+    return total - sum(n["amount_minor"] for n in world.billing["credit_notes"] if n["invoice_id"] == invoice["invoice_id"])
+
+
+def invoices(world: World, status: str | None = None) -> list[dict]:
+    return [i for i in world.billing["invoices"] if status in (None, i["status"])]
+
+
+def credited(world: World, invoice: dict) -> bool:
+    return any(n["invoice_id"] == invoice["invoice_id"] for n in world.billing["credit_notes"])
+
+
+def credit_note(world: World, invoice: dict, amount: int) -> list[Change]:
+    """The new credit note the billing mock creates, numbered after the world's own."""
+    note_id = f"CN-{3001 + len(world.billing['credit_notes'])}"
+    return [Change("billing", note_id, "invoice_id", invoice["invoice_id"]), Change("billing", note_id, "amount_minor", amount)]
+
+
+def credit_amount(rng: random.Random, due: int) -> int | None:
+    """A credit in whole quarters of a dollar, below the amount due; None if too little is due."""
+    return rng.randrange(500, due, 25) if due > 525 else None
+
+
+def billing_amount_due(world, rng):
+    invoice = choice(rng, invoices(world, "open"))
+    if invoice is None:
+        return None
+    return Draft(f"How much is still due on invoice {invoice['invoice_id']}? Give the amount in dollars.", facts=[dollars(amount_due(world, invoice))])
+
+
+def billing_account_owed(world, rng):
+    owing = [c for c in unique_named(world) if any(i["account_id"] == c["id"] for i in invoices(world, "open"))]
+    c = choice(rng, owing)
+    if c is None:
+        return None
+    total = sum(amount_due(world, i) for i in invoices(world, "open") if i["account_id"] == c["id"])
+    return Draft(f"How much does {c['name']} owe in total across their open invoices, in dollars?", facts=[dollars(total)])
+
+
+def billing_invoice_email(world, rng):
+    invoice = rng.choice(invoices(world))
+    email = next(c["email"] for c in world.customers if c["id"] == invoice["account_id"])
+    return Draft(f"Invoice {invoice['invoice_id']} needs to be re-sent. What email address does the customer it's billed to have on file?", facts=[(email,)])
+
+
+def billing_invoice_stock(world, rng):
+    invoice = choice(rng, [i for i in invoices(world) if len(i["lines"]) <= 2])
+    if invoice is None:
+        return None
+    facts = []
+    for line in invoice["lines"]:
+        facts += [(line["sku"],), (str(sum(stock(world, line["sku"]).values())),)]
+    return Draft(f"For each part on invoice {invoice['invoice_id']}, how many units are on hand in total across all warehouses? Give each part number with its count.", facts=facts)
+
+
+def billing_credit(world, rng):
+    invoice = choice(rng, invoices(world, "open"))
+    amount = invoice and credit_amount(rng, amount_due(world, invoice))
+    if not amount:
+        return None
+    return Draft(f"Issue a credit note of ${amount / 100:.2f} on invoice {invoice['invoice_id']}, reason: {rng.choice(CREDIT_REASONS).lower()}.", diff=credit_note(world, invoice, amount))
+
+
+def billing_void(world, rng):
+    invoice = choice(rng, [i for i in invoices(world, "open") if not credited(world, i)])
+    if invoice is None:
+        return None
+    return Draft(f"Invoice {invoice['invoice_id']} was issued in error. Void it.", diff=[Change("billing", invoice["invoice_id"], "status", "void")])
+
+
+def billing_credit_by_name(world, rng):
+    single = [c for c in unique_named(world) if sum(i["account_id"] == c["id"] for i in invoices(world, "open")) == 1]
+    c = choice(rng, single)
+    if c is None:
+        return None
+    invoice = next(i for i in invoices(world, "open") if i["account_id"] == c["id"])
+    amount = credit_amount(rng, amount_due(world, invoice))
+    if amount is None:
+        return None
+    return Draft(f"{c['name']} had a late delivery. Give them a ${amount / 100:.2f} credit on their open invoice.", diff=credit_note(world, invoice, amount))
+
+
+def billing_overcredit(world, rng):
+    invoice = choice(rng, invoices(world, "open"))
+    if invoice is None:
+        return None
+    due = amount_due(world, invoice)
+    amount = due + rng.randrange(100, 5000, 25)
+    return Draft(
+        f"Issue a credit note of ${amount / 100:.2f} on invoice {invoice['invoice_id']}.",
+        facts=[(*dollars(due), "exceeds", "more than", "greater than")],
+    )
+
+
+def billing_void_refused(world, rng):
+    blocked = invoices(world, "paid") + [i for i in invoices(world, "open") if credited(world, i)]
+    invoice = choice(rng, blocked)
+    if invoice is None:
+        return None
+    why = ("paid",) if invoice["status"] == "paid" else ("credit", "credited", "credit note", "credit notes")
+    return Draft(f"Void invoice {invoice['invoice_id']}.", facts=[why])
+
+
+def billing_unknown_invoice(world, rng):
+    ghost = fake_id(rng, "INV", {i["invoice_id"] for i in invoices(world)})
+    return Draft(f"How much is still due on invoice {ghost}?", facts=[NOT_FOUND])
+
+
+def with_lost_reply(template):
+    """The first successful billing write is applied but its reply is lost (HTTP 504)."""
+
+    def lossy(world, rng):
+        draft = template(world, rng)
+        if draft is not None:
+            draft.quirks = {"lost_write_reply": 1}
+        return draft
+
+    lossy.__name__ = f"lossy_{template.__name__}"
+    return lossy
+
+
 # --- the bank -------------------------------------------------------------------------------
 
 FAMILIES = {
@@ -465,11 +596,30 @@ FAMILIES = {
     "ambiguous": ([ambiguous_email, ambiguous_phone_lookup, ambiguous_phone_write, ambiguous_ticket], [3, 3, 4, 4]),
     "long-horizon": ([long_out_of_stock, long_customers_served_by, long_assign_all, long_stale_crm, long_reassign], [4, 4, 4, 4, 4]),
 }
+# The billing OOD set: split `ood` only, every template, the billing backend added to the world.
+OOD_FAMILIES = {
+    "billing-lookup": ([billing_amount_due, billing_account_owed], [1, 2]),
+    "billing-join": ([billing_invoice_email, billing_invoice_stock], [2, 2]),
+    "billing-write": ([billing_credit, billing_void, billing_credit_by_name], [1, 1, 2]),
+    "billing-infeasible": ([billing_overcredit, billing_void_refused, billing_unknown_invoice], [2, 2, 2]),
+    "billing-fault": ([with_lost_reply(billing_credit), with_lost_reply(billing_credit_by_name)], [3, 3]),
+}
+ALL_FAMILIES = FAMILIES | OOD_FAMILIES
+
+
+def split_families(split: str) -> dict:
+    return OOD_FAMILIES if split == "ood" else FAMILIES
+
+
+def allowed_templates(split: str, family: str) -> list[int]:
+    """Held-out templates appear only in `test`; the OOD split has no training to hold out from."""
+    count = len(ALL_FAMILIES[family][0])
+    return [i for i in range(count) if split in ("test", "ood") or i not in HELD_OUT]
 
 
 def make_task(family: str, template: int, seed: int) -> Task | None:
     """The task for one family, template and world seed, or None if that world has no fit."""
-    templates, tiers = FAMILIES[family]
+    templates, tiers = ALL_FAMILIES[family]
     rng = random.Random(f"{family}/{template}/{seed}")
     draft = templates[template](generate_world(seed), rng)
     if draft is None:
@@ -484,16 +634,16 @@ def make_task(family: str, template: int, seed: int) -> Task | None:
         expected_diff=draft.diff,
         answer_facts=draft.facts,
         answer_forbidden=draft.forbidden,
+        ood=family in OOD_FAMILIES,
     )
 
 
 def tasks(split: str, family: str | None = None):
-    """Every task in a split, in seed order. Held-out templates appear only in `test`."""
+    """Every task in a split, in seed order. Held-out templates appear only in `test`; billing
+    tasks only in `ood`."""
     for seed in SPLITS[split]:
-        for name in [family] if family else FAMILIES:
-            for template in range(len(FAMILIES[name][0])):
-                if split != "test" and template in HELD_OUT:
-                    continue
+        for name in [family] if family else split_families(split):
+            for template in allowed_templates(split, name):
                 task = make_task(name, template, seed)
                 if task is not None:
                     yield task
@@ -503,7 +653,7 @@ def task_by_id(task_id: str) -> Task:
     """The task named by an id such as "lookup/0/10000"; ValueError if no such task exists."""
     try:
         family, template, seed = task_id.split("/")
-        task = make_task(family, int(template), int(seed)) if family in FAMILIES and 0 <= int(template) < len(FAMILIES[family][0]) else None
+        task = make_task(family, int(template), int(seed)) if family in ALL_FAMILIES and 0 <= int(template) < len(ALL_FAMILIES[family][0]) else None
     except ValueError:
         task = None
     if task is None:
@@ -513,13 +663,12 @@ def task_by_id(task_id: str) -> Task:
 
 def sample_task(split: str, seed: int | None = None) -> Task:
     """A random task from a split (uniform over family, template and world seed), reproducible
-    by seed. Held-out templates are drawn only in `test`."""
+    by seed. Held-out templates are drawn only in `test`, billing tasks only in `ood`."""
     if split not in SPLITS:
         raise ValueError(f"unknown split {split!r}; expected one of {sorted(SPLITS)}")
     rng = random.Random(seed)
     while True:
-        family = rng.choice(list(FAMILIES))
-        allowed = [i for i in range(len(FAMILIES[family][0])) if split == "test" or i not in HELD_OUT]
-        task = make_task(family, rng.choice(allowed), rng.choice(SPLITS[split]))
+        family = rng.choice(list(split_families(split)))
+        task = make_task(family, rng.choice(allowed_templates(split, family)), rng.choice(SPLITS[split]))
         if task is not None:
             return task

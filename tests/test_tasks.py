@@ -1,10 +1,10 @@
 import pytest
 
 from heptapod_gym.env import HeptapodEnv
-from heptapod_gym.tasks import FAMILIES, HELD_OUT, make_task, tasks
+from heptapod_gym.tasks import FAMILIES, HELD_OUT, OOD_FAMILIES, make_task, tasks
 from heptapod_gym.world import generate_world
 
-TEMPLATES = [(family, i) for family, (templates, _) in FAMILIES.items() for i in range(len(templates))]
+TEMPLATES = [(family, i) for family, (templates, _) in (FAMILIES | OOD_FAMILIES).items() for i in range(len(templates))]
 SEEDS = range(3)
 
 
@@ -21,18 +21,29 @@ def first_tasks(family, template, n=len(SEEDS)):
 
 
 def oracle_writes(env, task):
-    """Look once, then make each expected change through the real tools, retrying 429s."""
+    """Look once, then make each expected change through the real tools, retrying failures."""
     assert not env.step("crm", {"operation": "list_customers"}).is_error
     world = generate_world(task.seed)
     on_hand = {f"{p}@{loc['warehouseCode']}": loc["quantityOnHand"] for p, part in world.parts.items() for loc in part["locations"]}
+    calls = []
+    notes: dict[str, dict] = {}  # a new credit note is one call, though its fields are separate changes
     for change in task.expected_diff:
-        if change.system == "crm":
+        if change.system == "billing" and change.field != "status":
+            notes.setdefault(change.key, {"operation": "create_credit_note", "reason": "Oracle", "idempotency_key": f"oracle-{change.key}"})[change.field] = change.value
+            continue
+        if change.system == "billing":
+            tool, args = "billing", {"operation": "void_invoice", "invoice_id": change.key, "idempotency_key": f"oracle-{change.key}"}
+        elif change.system == "crm":
             tool, args = "crm", {"operation": "update_customer", "customer_id": change.key, change.field: change.value}
         elif change.system == "ticketing":
             tool, args = "ticketing", {"operation": "update_ticket", "ticket_no": change.key, change.field: change.value}
         else:
             part, code = change.key.split("@")
             tool, args = "inventory", {"operation": "adjust_stock", "partNumber": part, "warehouseCode": code, "delta": change.value - on_hand[change.key]}
+        calls.append((tool, args))
+    calls += [("billing", args) for args in notes.values()]
+    for tool, args in calls:
+        # Same arguments, same idempotency key: a retry after a 429 or a lost billing reply is safe.
         for _ in range(3):
             if not env.step(tool, args).is_error:
                 break

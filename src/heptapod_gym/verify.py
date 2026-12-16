@@ -33,6 +33,8 @@ WRITES = {
     "crm": ("update_customer", "create_customer"),
     "ticketing": ("update_ticket", "create_ticket"),
     "inventory": ("adjust_stock",),
+    # A credit note cannot be undone, so only voids can churn.
+    "billing": ("void_invoice",),
 }
 
 
@@ -52,13 +54,18 @@ class Score:
 
 
 def records(state: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
-    """Flatten the three /_gym/state payloads into (system, key) -> fields."""
+    """Flatten the /_gym/state payloads into (system, key) -> fields. Billing (OOD episodes
+    only): invoices without their lines, and credit notes without their free-text reason; both
+    without their own id, which is the key (a new note is then just its invoice and amount)."""
     flat = {("crm", c["id"]): c for c in state["crm"]["customers"]}
     flat |= {("ticketing", t["ticket_no"]): t for t in state["ticketing"]["tickets"]}
     for number, part in state["inventory"]["parts"].items():
         flat[("inventory", number)] = {k: v for k, v in part.items() if k != "locations"}
         for location in part["locations"]:
             flat[("inventory", f"{number}@{location['warehouseCode']}")] = location
+    if "billing" in state:
+        flat |= {("billing", i["invoice_id"]): {k: v for k, v in i.items() if k not in ("invoice_id", "lines")} for i in state["billing"]["invoices"]}
+        flat |= {("billing", n["credit_note_id"]): {k: v for k, v in n.items() if k not in ("credit_note_id", "reason")} for n in state["billing"]["credit_notes"]}
     return flat
 
 
@@ -121,11 +128,13 @@ def answer_line(reply: str) -> str | None:
 
 def _entities(state: dict[str, Any]) -> set[str]:
     """Identifying values in a world: customer ids, names, emails and phones, ticket numbers,
-    part numbers and warehouse codes."""
+    part numbers and warehouse codes, and billing invoice and credit note ids."""
     values = {v for c in state["crm"]["customers"] for v in (c["id"], c["name"], c["email"], c["phone"]) if v}
     values |= {t["ticket_no"] for t in state["ticketing"]["tickets"]}
     for number, part in state["inventory"]["parts"].items():
         values |= {number} | {loc["warehouseCode"] for loc in part["locations"]}
+    if "billing" in state:
+        values |= {i["invoice_id"] for i in state["billing"]["invoices"]} | {n["credit_note_id"] for n in state["billing"]["credit_notes"]}
     return values
 
 
@@ -158,6 +167,8 @@ def _written(trace: list[dict[str, Any]]) -> set[tuple[str, str]]:
             keys.add(("crm", args["customer_id"]))
         elif step["tool"] == "ticketing" and "ticket_no" in args:
             keys.add(("ticketing", args["ticket_no"]))
+        elif step["tool"] == "billing" and "invoice_id" in args:
+            keys.add(("billing", args["invoice_id"]))
         elif step["tool"] == "inventory":
             keys.add(("inventory", f"{args.get('partNumber')}@{args.get('warehouseCode')}"))
     return keys

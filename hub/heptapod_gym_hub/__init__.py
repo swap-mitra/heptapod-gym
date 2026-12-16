@@ -25,8 +25,9 @@ from heptapod_gym.tasks import tasks
 class HeptapodConfig(OpenEnvConfig):
     base_url: str | None = "http://localhost:8000"
     """A running Heptapod Gym server."""
-    split: Literal["train", "validation", "test"] = "validation"
-    """Which split's tasks to play. Held-out templates appear only in `test`."""
+    split: Literal["train", "validation", "test", "ood"] = "validation"
+    """Which split's tasks to play. Held-out templates appear only in `test`; `ood` is the billing
+    set, the held-out fourth backend."""
     n: int = 200
     """How many tasks, taken in split order (every family per world seed)."""
 
