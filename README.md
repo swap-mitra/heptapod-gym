@@ -33,6 +33,8 @@ Each step is a tool call (`crm`, `ticketing` or `inventory`, with the tool's `op
 
 Tasks come in four splits by world seed: `train`, `validation`, `test` (which adds held-out templates), and `ood`. The `ood` split adds a fourth backend, billing (REST, OAuth2, amounts in cents, caller-supplied idempotency keys), that no other split ever uses, to test transfer to a system the policy never trained on. It includes a fault where a credit note goes through but its reply is lost, so only a retry with the same idempotency key is safe. `uv run python eval/run.py --split ood ...` scores a model on it.
 
+`eval/run.py --samples 4 --temperature 0.7` plays each task four times, as the evaluation protocol asks, and `uv run python eval/report.py results/*.jsonl` rebuilds the results table from the saved runs: pass@1, pass^2 and pass^4, collateral and churn rates with 95% bootstrap intervals over tasks, plus per-family success. `--compare A B` runs a paired bootstrap on the tasks both runs share.
+
 To train or evaluate with it:
 
 - **TRL**: `train/grpo.py` trains a policy with `GRPOTrainer`'s `environment_factory` (`heptapod_gym.trl_env`). Install the extra dependencies with `uv sync --group train`.
