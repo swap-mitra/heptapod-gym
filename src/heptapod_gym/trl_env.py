@@ -40,7 +40,7 @@ class HeptapodToolEnv:
     def __init__(self, base_url: str) -> None:
         self._client = HeptapodClient(base_url=base_url).sync()
         self._client.connect()
-        self._result: float | None = None  # set once the episode is over
+        self._result: Any = None  # the final observation, once the episode is over
 
     def reset(self, task_id: str, faults: str = "default", **row: Any) -> None:
         """Start the row's task at the row's fault level. Returns None: the row holds the prompt."""
@@ -59,12 +59,12 @@ class HeptapodToolEnv:
             return "episode is over: the turn limit was reached"
         result = self._client.step(HeptapodAction(tool_name=tool, arguments={k: v for k, v in arguments.items() if v is not None}))
         if result.done:  # the turn limit: the server has already scored the episode
-            self._result = result.reward
+            self._result = result.observation
         return result.observation.content
 
-    def _finish(self, answer: str) -> float:
+    def _finish(self, answer: str) -> Any:
         if self._result is None:
-            self._result = self._client.step(HeptapodAction(answer=answer)).reward
+            self._result = self._client.step(HeptapodAction(answer=answer)).observation
         return self._result
 
 
@@ -101,12 +101,22 @@ for _adapter in ADAPTERS:
 def heptapod_reward(completions: list[list[dict[str, Any]]], environments: list[HeptapodToolEnv], **kwargs: Any) -> list[float]:
     """GRPO reward: the verifier's reward for each rollout. The final answer is the last assistant
     message; a rollout that ends on a tool call (TRL's iteration cap) answers with nothing."""
-    rewards = []
+    return [observation.reward for observation in _final(completions, environments)]
+
+
+def heptapod_shaped_reward(completions: list[list[dict[str, Any]]], environments: list[HeptapodToolEnv], **kwargs: Any) -> list[float]:
+    """The shaped-reward ablation: partial credit for the share of the task done (`Score.shaped`).
+    Pass it instead of `heptapod_reward`, never with it."""
+    return [observation.score["shaped"] for observation in _final(completions, environments)]
+
+
+def _final(completions: list[list[dict[str, Any]]], environments: list[HeptapodToolEnv]) -> list[Any]:
+    observations = []
     for completion, environment in zip(completions, environments, strict=True):
         last = completion[-1] if completion else {}
         answer = (last.get("content") or "") if last.get("role") == "assistant" else ""
-        rewards.append(environment._finish(answer if isinstance(answer, str) else ""))
-    return rewards
+        observations.append(environment._finish(answer if isinstance(answer, str) else ""))
+    return observations
 
 
 def dataset(split: str, n: int, faults: str = "default") -> list[dict[str, Any]]:

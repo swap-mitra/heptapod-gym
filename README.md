@@ -35,6 +35,8 @@ Tasks come in four splits by world seed: `train`, `validation`, `test` (which ad
 
 `eval/run.py --samples 4 --temperature 0.7` plays each task four times, as the evaluation protocol asks, and `uv run python eval/report.py results/*.jsonl` rebuilds the results table from the saved runs: pass@1, pass^2 and pass^4, collateral and churn rates with 95% bootstrap intervals over tasks, plus per-family success. `--compare A B` runs a paired bootstrap on the tasks both runs share.
 
+For the ablations, `--faults off|default|up` (also a `reset` option on the server, and `trl_env.dataset(..., faults=)`) removes every injected fault or adds ticketing rate limits to every task, and `trl_env.heptapod_shaped_reward` replaces `heptapod_reward` with partial credit for the share of expected changes and answer facts present. Collateral, forbidden values and the other guards still score 0 under shaping.
+
 To train or evaluate with it:
 
 - **TRL**: `train/grpo.py` trains a policy with `GRPOTrainer`'s `environment_factory` (`heptapod_gym.trl_env`). Install the extra dependencies with `uv sync --group train`.

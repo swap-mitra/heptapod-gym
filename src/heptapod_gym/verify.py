@@ -54,6 +54,10 @@ class Score:
     extra_entities: list[str]  # world entities on the answer line the task did not ask about
     no_valid_call: bool
     churn: bool  # a successful write whose record ended unchanged (written, then undone)
+    # Ablation only: the share of expected changes and answer facts present, 0 on collateral, a
+    # forbidden or extra value, an overlong line, no valid call or truncation, minus the invalid-
+    # call penalty. Equals `reward` on success. Binary `reward` is what training uses by default.
+    shaped: float = 0.0
 
 
 def records(state: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
@@ -104,6 +108,10 @@ def score(task: Task, episode: Episode) -> Score:
     )
     changed = {(c.system, c.key) for c in changes}
     churn = any(key not in changed for key in _written(episode.trace))
+    guarded = collateral or forbidden or extra or too_long or no_valid_call or episode.truncated
+    parts = len(expected) + len(task.answer_facts)
+    done = len(expected) - len(missing_changes) + len(task.answer_facts) - len(missing_facts)
+    shaped = 0.0 if guarded else done / max(parts, 1) - INVALID_CALL_PENALTY * episode.n_invalid
     return Score(
         reward=float(success) - INVALID_CALL_PENALTY * episode.n_invalid,
         success=success,
@@ -116,6 +124,7 @@ def score(task: Task, episode: Episode) -> Score:
         extra_entities=extra,
         no_valid_call=no_valid_call,
         churn=churn,
+        shaped=shaped,
     )
 
 

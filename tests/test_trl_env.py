@@ -12,7 +12,7 @@ from transformers.utils import get_json_schema
 from heptapod_gym.env import MAX_TURNS
 from heptapod_gym.server import app
 from heptapod_gym.tasks import task_by_id
-from heptapod_gym.trl_env import HeptapodToolEnv, dataset, heptapod_reward
+from heptapod_gym.trl_env import HeptapodToolEnv, dataset, heptapod_reward, heptapod_shaped_reward
 
 TASK = "write/0/10000"  # one CRM email update
 
@@ -70,6 +70,16 @@ def test_dataset_rows_hold_the_prompt_and_task_id():
 def test_dataset_rows_can_set_the_fault_level():
     assert {row["faults"] for row in dataset("train", 3, faults="off")} == {"off"}
     assert "faults" not in dataset("train", 1)[0]
+
+
+def test_shaped_reward_credits_a_write_without_its_answer(env):
+    task = task_by_id(TASK)
+    change = task.expected_diff[0]
+    env.reset(task_id=TASK)
+    env.crm(operation="update_customer", customer_id=change.key, **{change.field: change.value})
+    expected = 1 / (len(task.expected_diff) + len(task.answer_facts))
+    assert heptapod_shaped_reward(completions=[completion("Updated.")], environments=[env]) == [pytest.approx(expected)]
+    assert heptapod_reward(completions=[completion("Updated.")], environments=[env]) == [0.0]
 
 
 def test_dataset_refuses_the_ood_split():

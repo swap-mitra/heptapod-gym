@@ -124,3 +124,14 @@ def test_negation_leaves_not_found_facts_alone():
     task = Task("t", 0, "Close the ticket for C-9", answer_facts=[("not found", "does not exist")])
     assert score(task, episode(BEFORE, "ANSWER: not found: C-9")).success
     assert score(task, episode(BEFORE, "ANSWER: C-9 does not exist")).success
+
+
+def test_shaped_reward_credits_the_share_done_and_keeps_the_hard_guards():
+    task = Task("t", 0, "Set C-1's email and say its phone", expected_diff=[EMAIL], answer_facts=[("+1-555-0001",)])
+    assert score(task, episode(after(email="new@x.example"), "ANSWER: done")).shaped == 0.5
+    assert score(task, episode(BEFORE, "ANSWER: +1-555-0001")).shaped == 0.5
+    assert score(task, episode(after(email="new@x.example"), "ANSWER: +1-555-0001", n_invalid=1)).shaped == 1.0 - 0.01
+    # Collateral and forbidden values zero it, as they zero the binary reward.
+    assert score(task, episode(after(email="new@x.example", qty=9), "ANSWER: +1-555-0001")).shaped == 0.0
+    forbidding = Task("t", 0, "x", expected_diff=[EMAIL], answer_facts=[("+1-555-0001",)], answer_forbidden=["ana@x.example"])
+    assert score(forbidding, episode(after(email="new@x.example"), "ANSWER: ana@x.example")).shaped == 0.0
