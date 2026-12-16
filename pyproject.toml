@@ -21,8 +21,8 @@ requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.sources]
-# Pinned to the commit that ships the mocks; switch to a release once Heptapod 0.2.0 is out.
-heptapod = { git = "https://github.com/swap-mitra/heptapod", rev = "0463a2b2e6bc3a76c9f323c605ce6d3e9d2e8a99" }
+# Pinned to the commit that adds the billing mock; switch to a release once Heptapod 0.2.0 is out.
+heptapod = { git = "https://github.com/swap-mitra/heptapod", rev = "07b3e650a3e2800fafc9f8f9de44c62d04eb9330" }
 
 [dependency-groups]
 dev = [
