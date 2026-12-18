@@ -2,6 +2,8 @@
 name = "heptapod-gym"
 version = "0.1.0"
 description = "A multi-turn RL environment for enterprise integration work, built on Heptapod."
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "swap-mitra", email = "swpnlmitra@gmail.com" }
 ]
