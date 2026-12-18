@@ -1,0 +1,35 @@
+name: Image
+
+# Publishes the server image to GitHub's container registry, so the environment runs with one
+# `docker run` and no Hugging Face Space (Docker Spaces need a paid plan). A version tag (v0.1.0)
+# publishes that version and latest; a manual run publishes latest only.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/swap-mitra/heptapod-gym
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      # The source label links the package to this repository on GitHub.
+      - run: >-
+          docker build -f server/Dockerfile -t "$IMAGE:latest"
+          --label org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          --label org.opencontainers.image.licenses=MIT .
+      # Smoke check before publishing: the server answers health.
+      - run: |
+          docker run -d --name gym -p 8000:8000 "$IMAGE:latest"
+          curl -sf --retry 30 --retry-all-errors --retry-delay 1 http://localhost:8000/health
+      - if: github.ref_type == 'tag'
+        run: |
+          docker tag "$IMAGE:latest" "$IMAGE:${GITHUB_REF_NAME#v}"
+          docker push "$IMAGE:${GITHUB_REF_NAME#v}"
+      - run: docker push "$IMAGE:latest"

@@ -12,7 +12,13 @@ The environment is an [OpenEnv](https://huggingface.co/docs/openenv/index) envir
 uv run server                      # http://localhost:8000
 ```
 
-Or in Docker:
+Or run the published image:
+
+```bash
+docker run -p 8000:8000 ghcr.io/swap-mitra/heptapod-gym
+```
+
+Or build it yourself:
 
 ```bash
 docker build -t heptapod-gym -f server/Dockerfile .
