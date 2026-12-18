@@ -1,0 +1,40 @@
+name: Baselines
+
+# API baselines on the test and OOD splits, run on demand. They run here and not on a laptop
+# because each worker serves its own mock backends and memory runs short locally. Costs OpenRouter
+# credit (about $8 for this set), so it never runs on push. Results come back as one artifact per
+# job; download them into results/ and run eval/report.py.
+on:
+  workflow_dispatch:
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Claude models reject temperature, so they sample at their default.
+          - {model: deepseek/deepseek-v4-flash-0731, args: --split test --n 1000 --samples 4 --temperature 0.7 --workers 8}
+          - {model: deepseek/deepseek-v4-flash-0731, args: --split ood --n 500 --samples 4 --temperature 0.7 --workers 8}
+          - {model: anthropic/claude-haiku-5.5, args: --split test --n 1000 --samples 4 --workers 8}
+          - {model: anthropic/claude-haiku-5.5, args: --split ood --n 500 --samples 4 --workers 8}
+          # New OpenRouter accounts get 20 requests a minute on Sonnet; two workers stay under it.
+          - {model: anthropic/claude-sonnet-5.5, args: --split test --n 150 --workers 2}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      # Progress lines are dropped; the summary at the end stays.
+      - run: uv run --locked python eval/run.py --model ${{ matrix.model }} ${{ matrix.args }} | grep -vE " (ok|fail|ERROR)$"
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      - id: name
+        if: always()
+        run: echo "artifact=$(echo '${{ matrix.model }} ${{ matrix.args }}' | cut -d' ' -f1,3 | tr '/ ' '_-')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ steps.name.outputs.artifact }}
+          path: results/*.jsonl
+          retention-days: 30
