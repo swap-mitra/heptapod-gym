@@ -1,0 +1,96 @@
+# AGENTS.md
+
+Workflow, conventions and current status for agents working here. Not a source of truth for what to build.
+
+## Project
+
+Heptapod Gym: a multi-turn RL environment for enterprise integration work, built on Heptapod (`../adapter-kit`, github.com/swap-mitra/heptapod). An agent completes support-desk tasks across REST, SQL and SOAP backends with different auth and faults; the verifier scores the backends' final state and the final `ANSWER:` line, not the transcript. Repo: github.com/swap-mitra/heptapod-gym. The environment, its verifiers and honest eval numbers are the deliverable.
+
+**Source of truth:** `../adapter-kit/Heptapod Gym RL Environment Spec.md` (local only, never committed). Read it before changing scope; update it in the same change when code and spec drift. Heptapod changes go through Heptapod's own specs (`../adapter-kit/specs/`, FR9 for gym hooks), never patched from here.
+
+**Done means** (spec): pip-installable env published as an OpenEnv Hugging Face Space, one command reproduces the results table, trained LoRA weights on Hugging Face.
+
+## Layout
+
+```
+src/heptapod_gym/
+  world.py      # procedural world per seed, mocks started in-process via Heptapod's create_app
+  env.py        # HeptapodEnv core (framework-free), MAX_TURNS = 20
+  task.py, tasks.py   # task bank: 8 families x 4-5 templates; splits train/validation/test by seed; templates 2-3 held out to test; OOD_FAMILIES (billing) only in split `ood`
+  verify.py     # reward = success - 0.01 * n_invalid; strict about entities nobody asked for
+  rollout.py    # model loops (OpenRouter-compatible, Anthropic)
+  server.py, client.py   # OpenEnv server (HeptapodEnvironment) and typed client
+  trl_env.py    # TRL GRPOTrainer environment_factory: HeptapodToolEnv, heptapod_reward, dataset
+server/         # OpenEnv app.py + Dockerfile (root openenv.yaml)
+validation/runtime.json   # `openenv validate` probe, an oracle episode (test keeps it at 1.0)
+eval/run.py     # pass@1 by family over a split; JSONL to results/ (gitignored)
+train/grpo.py   # LoRA GRPO with TRL (uv group `train`)
+hub/            # own uv project: verifiers taskset for Prime Intellect's Environments Hub (Linux only)
+spike/          # week-0 tool-route spike
+```
+
+## Commands
+
+```bash
+uv run --locked pytest                 # 380 tests; starts mocks in-process, no docker compose
+uv run server --port 8000              # OpenEnv server
+uv run python eval/run.py --model <openrouter id> --n 200      # needs OPENROUTER_API_KEY
+uv run python eval/run.py --provider anthropic --model claude-haiku-5-5 --n 200
+uv sync --group train && uv run python train/grpo.py --model <hf id> --server http://localhost:8000
+openenv validate .                     # package mode, Linux only (see Gotchas)
+cd hub && uv run --locked pytest       # Linux only
+```
+
+CI (`.github/workflows/ci.yml`): `test`, `hub`, and `container` (package-mode `openenv validate .`, build and run the image, `openenv validate --url`, one scored episode through the client).
+
+## Conventions
+
+- uv project, Python 3.12, `uv run --locked`. Pins: `openenv==1.0.0`, `trl==1.20.0` (environment_factory is experimental), `verifiers[openenv]==0.5.1` in `hub/`. Heptapod is a git dependency at `721dbdf` until Heptapod 0.2.0 is on PyPI.
+- TRL turns every public method of the env class except `reset` into a tool: keep `HeptapodToolEnv`'s public surface to `reset` and the three tools (a test enforces it).
+- Tool schemas for TRL are generated from Heptapod's `input_schema`; a test checks they match.
+- Tests: no real LLM calls; scripted clients. A bug fix starts with a failing test.
+- Commits: imperative subject, body says why, no Co-Authored-By trailer, no tool footers. Commit or push only when asked. Push with `GH_TOKEN=$(gh auth token -u swap-mitra)` (the active gh account is a work account). Filter CI runs by workflow and commit sha before reporting.
+- Never commit: the gym spec, `.env`, `results/`. The OpenRouter key lives in `../adapter-kit/.env`; load it per command, never print it.
+
+## Gotchas (Windows dev machine)
+
+- verifiers imports `fcntl`, and OpenEnv 1.0's package-mode validate uses `os.O_DIRECTORY`: both Linux only. Run `hub/` tests in WSL Ubuntu with a separate venv (`UV_PROJECT_ENVIRONMENT=$HOME/.venvs/gym-hub`). For `openenv validate .` locally, a `docker:dind` container works (Ubuntu WSL has no Docker Desktop integration). CI covers both.
+- Docker Desktop needs the WslService running; laptop RAM is tight (~3.5 GB free), so local model runs get killed. Training belongs on a rented GPU.
+- `uv run server` honours `--host/--port` since `b523a8a`.
+- Ports get reused across episodes (Linux reused 348 of 3,000 binds), and Heptapod's auth layer caches OAuth2 tokens by token URL, so a new mock could receive a dead server's token (401 every call). `env.forget_tokens` drops them at each reset; it reads Heptapod's private `core.auth._tokens`. Found as a CI flake on 2026-12-16 (billing tokens live 300 s).
+
+## Status (as of 2026-12-18)
+
+Stage: spec weeks 5 to 6 (packaging, baselines). Environment, verifiers, OpenEnv packaging, TRL connection and Hub wrapper are built and in CI. Nothing is published yet. GPU work is parked (2026-12-16) until the user picks a provider; work continues on everything that runs without one.
+
+Done:
+- Weeks 0 to 2: tool-route spike (plain tool-call actions), world generator, `HeptapodEnv`; 1,000 random episodes clean.
+- Weeks 3 to 4: task bank (8 families x 4 templates), verifier with answer-line scoring, oracle scores 1.0, red-team pass.
+- Difficulty check moved to the policy (Dec 8): Claude Haiku 5.5 solves 200/200 on validation (ceiling row). Policy candidates zero-shot pass@1 on validation: Qwen3-4B-Instruct 23/61 = 38% (partial, local run stopped for memory), Ministral 3B 57/195 = 29%. LFM 3 1.7B unmeasured (OpenRouter provider rate-limits every request). Exit check (5 to 70%) met. Raw JSONL in `results/`.
+- OpenEnv packaging (Dec 11): server, client, Dockerfile, `openenv.yaml` with a validation block; on `openenv==1.0.0` (the renamed `openenv-core`). Package validation: manifest and 10 runtime checks pass, verdict WARN (disk limit not provable), exit 0.
+- TRL connection (Dec 11, `feaca94`): one-step CPU GRPO smoke with Qwen3-0.6B completed and saved an adapter, but reward 0 and no tool calls, so it proves plumbing only.
+- Hub wrapper (Dec 11, `92319f9`): verifiers' built-in OpenEnv taskset plus our task list; tests pass on Linux. Not run end to end with a model (verifiers' default runtime is a Prime sandbox). Not published.
+
+Left, in spec order:
+1. GPU: free GPUs only: Kaggle notebooks (~30 GPU h/week, T4 x2 or P100) with a small model. Never start paid GPU or API spend without explicit approval from the user.
+
+   **Current step: zero-shot trainability check on Kaggle.** Notebook `kaggle/zero_shot.ipynb` (uncommitted): installs Ollama (context 16384, 4 parallel), pulls `qwen3:1.7b`, clones this repo at main, `uv sync --locked --no-dev`, runs `eval/run.py --provider ollama --model qwen3:1.7b --split validation --n 200 --workers 4` (the same 200 tasks as the validation baselines), then `eval/report.py`. Verified locally that both scripts run without dev deps; not yet run on Kaggle. The user runs it (phone-verified Kaggle account, Accelerator GPU T4 x2, Internet on, Run All) and pastes the report table into the chat.
+
+   **When the user pastes the table, decide by pass@1** (the spec's rule: under ~5%, GRPO groups rarely contain a success):
+   - under 5%: not trainable as is. Next: the same notebook with `MODEL = "qwen3:4b"` (check it fits the T4 for training later), or SFT first on verified trajectories.
+   - 5% to 60%: trainable. Next: a 10-step GRPO smoke run on Kaggle (LoRA, small group and batch, e.g. group 4, batch 4 to 8 tasks; T4 has no bf16, use fp16; the gym server runs in the same VM, keep sessions few, memory is tight). Plan it with the user before writing it.
+   - over 80%: too easy for this model; little headroom, consider harder tiers or `--faults up`.
+   Also read collateral and per-family rows, and compare with Ministral 3B (29% on validation, 38% on test). Record the result in this Status section, the gym spec (Evaluation protocol, Baselines) and SHARED-CONTEXT, and add the row to the README baseline table if it is a full 200-task run. Qwen3-1.7B is a hybrid thinking model (no 2507 instruct at this size); Ollama runs it with thinking on, which costs tokens; note this when reading the result.
+
+   Later, if trainable: SFT data from a cheap open model via API needs the user's approval; otherwise GRPO directly from the base model. A trained-model result unblocks publishing (PyPI and Environments Hub are on hold until training is done, user 2026-12-18).
+2. Publishing (needs the user's approval and a LICENSE choice): `openenv push` to a Hugging Face Space (use `--exclude .gitignore`), PyPI, Hub push (`hub/` needs a git or PyPI pin for heptapod-gym in place of the path source).
+3. Billing OOD set: built 2026-12-16, pushed (`2e95e73`) (spec: Task design, Billing OOD set). Split `ood` (seeds 30,000 to 30,499, 6,000 tasks, 5 billing families, lost-reply idempotency fault), Heptapod pinned at `721dbdf` (paid and void invoices owe 0). Left: baselines on `ood` (week 13).
+4. Eval tooling: test-split runs, paired CIs / bootstrap, one command that reproduces the table.
+5. Training assumptions: shaped reward for the ablation, fault-injection toggle, token-based caps once the policy tokenizer is fixed (likely Qwen).
+6. Done 2026-12-16 (`a2c33bc`): negated mentions no longer count, the ticket-state lookup forbids other states; baselines re-scored, unchanged.
+- Eval tooling done 2026-12-16 (`eca166c`, `20cdab3`): `eval/report.py` table with bootstrap CIs, pass^k, paired `--compare`; `eval/run.py --samples/--temperature` (refused for anthropic). Fault gap waits on the fault switch.
+- Ablation switches done 2026-12-16 (`e7fec5c`, `aff7522`): fault levels off/default/up (`set_faults`, server reset option, `dataset(faults=)`, `run.py --faults`); shaped reward `Score.shaped` + `heptapod_shaped_reward`. Hub taskset has no faults option yet.
+- API baselines done 2026-12-18 (final): test Ministral 38%, Haiku 98% (726 tasks), Sonnet 100% (74); ood Ministral 28% (pass^4 18%), Haiku 98%, DeepSeek V4 Flash 97%. Claude/DeepSeek rows partial (402s from parallel jobs). Table in the gym spec (Evaluation protocol). Lesson: on OpenRouter run jobs one at a time; test episodes cost ~1.5x validation (Haiku) and ~2x (Sonnet). Results in gitignored `results/`. `a1cedd7` max_tokens cap, `f7892f3` baselines workflow.
+- Publishing 2026-12-18: MIT `8f36ba9`, README `f6e3bb3`. HF Docker Spaces need PRO (402), so no Space; image on GHCR via `image.yml` (`c95cf2e`; tags v* or manual). If a Space is ever wanted: push a `git archive` export plus root `__init__.py`/`client.py`/`server/__init__.py` stand-ins (openenv push wants the template layout) and PYTHONUTF8=1 on Windows. PyPI (Heptapod, then gym) and Environments Hub ON HOLD until training is done (user, 2026-12-18); see adapter-kit AGENTS.md item 2 for the name blockers.
+7. Open decision (user's call): Heptapod schema examples ("e.g. C-1001") likely prime the invented-id failure mode.
+8. Pre-existing lint: unused `import json` in `src/heptapod_gym/rollout.py`.
