@@ -74,10 +74,12 @@ Done:
 Left, in spec order:
 1. GPU: free GPUs only: Kaggle notebooks (~30 GPU h/week, T4 x2 or P100) with a small model. Never start paid GPU or API spend without explicit approval from the user.
 
-   **Current step: zero-shot trainability check on Kaggle.** Notebook `kaggle/zero_shot.ipynb` (uncommitted): installs Ollama (context 16384, 4 parallel), pulls `qwen3:1.7b`, clones this repo at main, `uv sync --locked --no-dev`, runs `eval/run.py --provider ollama --model qwen3:1.7b --split validation --n 200 --workers 4` (the same 200 tasks as the validation baselines), then `eval/report.py`. Verified locally that both scripts run without dev deps; not yet run on Kaggle. The user runs it (phone-verified Kaggle account, Accelerator GPU T4 x2, Internet on, Run All) and pastes the report table into the chat.
+   **Current step: zero-shot trainability check on Kaggle, now Qwen3-4B-Instruct-2507.** Notebook `kaggle/zero_shot_vllm.ipynb`: vLLM 0.32.0 on one T4, then `eval/run.py` on the 200 validation tasks and `eval/report.py`. The user runs it (Accelerator GPU T4 x2, Internet on, Run All) and pastes the last cell's output.
+
+   **Qwen3-1.7B is out (Dec 23): 8/200 = 4% [2, 7] on vLLM**, 22 timeouts, collateral 2%, thinking on. 6 of the 8 passes are `infeasible` tasks; the other families total 2/170. The earlier Ollama run gave 4% [1, 6] but was flawed: Ollama silently drops calls to tools that do not exist, so the reply arrives empty and the episode ends. Use vLLM, not Ollama, for tool-calling evals. 72 of 366 vLLM replies were also empty; vLLM's parser keeps unknown calls, so the cause there is not known (likely thinking that never closes).
 
    **When the user pastes the table, decide by pass@1** (the spec's rule: under ~5%, GRPO groups rarely contain a success):
-   - under 5%: not trainable as is. Next: the same notebook with `MODEL = "qwen3:4b"` (check it fits the T4 for training later), or SFT first on verified trajectories.
+   - under 5%: not trainable as is. Next: SFT first on verified trajectories, or one size up.
    - 5% to 60%: trainable. Next: a 10-step GRPO smoke run on Kaggle (LoRA, small group and batch, e.g. group 4, batch 4 to 8 tasks; T4 has no bf16, use fp16; the gym server runs in the same VM, keep sessions few, memory is tight). Plan it with the user before writing it.
    - over 80%: too easy for this model; little headroom, consider harder tiers or `--faults up`.
    Read the report's `timeouts` column first: a reply slower than the client's 120 s fails the task (local models only, 2026-12-23), so pass@1 is a lower bound when timeouts are many.
