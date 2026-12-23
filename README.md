@@ -15,8 +15,6 @@ and one answer line, not the transcript, so claiming success without doing the w
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Tasks](#tasks) · [Baselines](#baselines) · [Contributing](CONTRIBUTING.md)
 
-<img src="docs/social-preview.png" alt="Heptapod Gym: scored on what changed, not what it said. Act with up to 20 tool calls, verify the state diff and answer line, reward pass or fail with no judge model." width="720">
-
 </div>
 
 ## Contents
@@ -41,6 +39,20 @@ Enterprise work is spread over systems that do not agree with each other: a CRM,
 Heptapod Gym turns that work into tasks with a checkable result. Every world is generated from a seed, every score comes from plain Python over the backends' state, and no judge model is involved. The tools come from [Heptapod](https://github.com/swap-mitra/heptapod), one tool interface over REST, SQL, and SOAP.
 
 ## How it works
+
+```mermaid
+flowchart LR
+  Bank["Task bank<br/>seeded worlds"] --> Env["Environment"]
+  Policy["Policy<br/>any LLM"] -- "tool calls" --> Env
+  Env -- "observations" --> Policy
+  Env --> Registry["Heptapod<br/>tool registry"]
+  Registry --> B1["CRM<br/>REST + API key"]
+  Registry --> B2["Ticketing<br/>SQL + basic auth"]
+  Registry --> B3["Inventory<br/>SOAP + OAuth2"]
+  B1 & B2 & B3 -- "final state" --> Verifier["Verifier"]
+  Policy -- "ANSWER: line" --> Verifier
+  Verifier --> Reward["Reward"]
+```
 
 - **Actions.** Each step is either a tool call (`crm`, `ticketing` or `inventory`, with the tool's `operation` and arguments) or the final answer.
 - **Answer.** The final answer must end with an `ANSWER:` line. Only that line is scored.
