@@ -24,12 +24,18 @@ def main() -> None:
     parser.add_argument("--tasks", type=int, default=3000, help="train tasks, taken in split order")
     parser.add_argument("--max-steps", type=int, default=500)
     parser.add_argument("--num-generations", type=int, default=8)
-    parser.add_argument("--batch-size", type=int, default=8, help="per device; a multiple of --num-generations")
+    parser.add_argument("--batch-size", type=int, default=8, help="rollouts per device in one backward pass")
+    parser.add_argument("--grad-accum", type=int, default=1, help="backward passes per step; times --batch-size, a multiple of --num-generations")
     parser.add_argument("--max-completion-length", type=int, default=4096, help="tokens over the whole multi-turn rollout")
     parser.add_argument("--lr", type=float, default=1e-5)
     parser.add_argument("--use-vllm", action="store_true")
     parser.add_argument("--output-dir", default="runs/grpo")
     args = parser.parse_args()
+
+    # Real runs use bf16. A T4 only emulates it, so it trains in fp16; without a GPU, only smoke tests of the wiring.
+    cuda = torch.cuda.is_available()
+    bf16 = cuda and torch.cuda.is_bf16_supported(including_emulation=False)
+    fp16 = cuda and not bf16
 
     trainer = GRPOTrainer(
         model=args.model,
@@ -43,18 +49,20 @@ def main() -> None:
             learning_rate=args.lr,
             num_generations=args.num_generations,
             per_device_train_batch_size=args.batch_size,
+            gradient_accumulation_steps=args.grad_accum,
             max_completion_length=args.max_completion_length,
             max_tool_calling_iterations=MAX_TURNS,
             use_vllm=args.use_vllm,
             logging_steps=1,
             report_to="none",
-            model_init_kwargs={"dtype": torch.bfloat16},
-            # CPU only for smoke tests of the wiring; real runs are on a GPU in bf16.
-            bf16=torch.cuda.is_available(),
-            use_cpu=not torch.cuda.is_available(),
+            model_init_kwargs={"dtype": torch.float16 if fp16 else torch.bfloat16},
+            bf16=bf16,
+            fp16=fp16,
+            use_cpu=not cuda,
         ),
     )
     trainer.train()
+    trainer.save_state()  # trainer_state.json: the metrics of every step
     trainer.save_model(args.output_dir)
 
 
