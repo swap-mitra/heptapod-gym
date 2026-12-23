@@ -11,7 +11,8 @@ is invalid calls per call. Intervals bootstrap over tasks (10,000 resamples, fix
 rebuilt table matches). `--compare A B` is a paired bootstrap of pass@1(B) - pass@1(A) over the
 tasks both runs share, and an interval that crosses zero is reported as no difference.
 
-Records without a score (provider errors) are counted in the errors column, not scored.
+Records without a score (provider errors) are counted in the errors column, not scored. The timeouts
+column counts episodes a local model failed by not replying in time; those are scored.
 """
 
 import argparse
@@ -108,12 +109,13 @@ def main() -> None:
         loaded[path] = by_task, errors
     if loaded:
         metrics = ["pass@1", "pass^2", "pass^4", "collateral", "churn", "turns", "invalid"]
-        print("| run | tasks | samples | errors | " + " | ".join(metrics) + " |")
-        print("|" + " --- |" * (4 + len(metrics)))
+        print("| run | tasks | samples | errors | timeouts | " + " | ".join(metrics) + " |")
+        print("|" + " --- |" * (5 + len(metrics)))
         for path, (by_task, errors) in loaded.items():
             s = summary(by_task)
             lo, hi = min(map(len, by_task.values())), max(map(len, by_task.values()))
-            print(f"| {path.stem} | {len(by_task)} | {lo if lo == hi else f'{lo}-{hi}'} | {errors} | " + " | ".join(cell(s[m]) for m in metrics) + " |")
+            timeouts = sum(e.get("timed_out", False) for g in by_task.values() for e in g)
+            print(f"| {path.stem} | {len(by_task)} | {lo if lo == hi else f'{lo}-{hi}'} | {errors} | {timeouts} | " + " | ".join(cell(s[m]) for m in metrics) + " |")
 
         families = sorted({e["family"] for by_task, _ in loaded.values() for g in by_task.values() for e in g})
         print("\n| family | " + " | ".join(p.stem for p in loaded) + " |")

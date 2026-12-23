@@ -32,7 +32,7 @@ spike/          # week-0 tool-route spike
 ## Commands
 
 ```bash
-uv run --locked pytest                 # 380 tests; starts mocks in-process, no docker compose
+uv run --locked pytest                 # 430 tests; starts mocks in-process, no docker compose
 uv run server --port 8000              # OpenEnv server
 uv run python eval/run.py --model <openrouter id> --n 200      # needs OPENROUTER_API_KEY
 uv run python eval/run.py --provider anthropic --model claude-haiku-5-5 --n 200
@@ -80,6 +80,7 @@ Left, in spec order:
    - under 5%: not trainable as is. Next: the same notebook with `MODEL = "qwen3:4b"` (check it fits the T4 for training later), or SFT first on verified trajectories.
    - 5% to 60%: trainable. Next: a 10-step GRPO smoke run on Kaggle (LoRA, small group and batch, e.g. group 4, batch 4 to 8 tasks; T4 has no bf16, use fp16; the gym server runs in the same VM, keep sessions few, memory is tight). Plan it with the user before writing it.
    - over 80%: too easy for this model; little headroom, consider harder tiers or `--faults up`.
+   Read the report's `timeouts` column first: a reply slower than the client's 120 s fails the task (local models only, 2026-12-23), so pass@1 is a lower bound when timeouts are many.
    Also read collateral and per-family rows, and compare with Ministral 3B (29% on validation, 38% on test). Record the result in this Status section, the gym spec (Evaluation protocol, Baselines) and SHARED-CONTEXT, and add the row to the README baseline table if it is a full 200-task run. Qwen3-1.7B is a hybrid thinking model (no 2507 instruct at this size); Ollama runs it with thinking on, which costs tokens; note this when reading the result.
 
    Later, if trainable: SFT data from a cheap open model via API needs the user's approval; otherwise GRPO directly from the base model. A trained-model result unblocks publishing (PyPI and Environments Hub are on hold until training is done, user 2026-12-18).

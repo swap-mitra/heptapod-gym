@@ -26,6 +26,7 @@ class Rollout:
     episode: Episode
     messages: list[dict[str, Any]]
     usage: list[dict[str, Any]]  # the provider's usage block for each completion
+    timed_out: bool = False  # the model did not reply in time, and the episode was scored as it stood
 
 
 # Output cap per completion, thinking included. Without one OpenRouter reserves credit for the
@@ -34,7 +35,11 @@ class Rollout:
 MAX_TOKENS = 16_000
 
 
-def run(env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = False, temperature: float | None = None) -> Rollout:
+def run(
+    env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = False, temperature: float | None = None, score_timeouts: bool = False
+) -> Rollout:
+    """Play one episode. With `score_timeouts`, a completion that times out ends the episode
+    unanswered, so it scores as a failure; otherwise the TimeoutError is the caller's."""
     observation = env.reset(task)
     tools = [
         {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
@@ -44,12 +49,18 @@ def run(env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = 
     messages: list[dict[str, Any]] = [{"role": "system", "content": system}, {"role": "user", "content": observation.instruction}]
     usage = []
     answer = ""
-    done = False
+    done = timed_out = False
     while not done:
         request = {"model": model, "messages": messages, "tools": tools, "max_tokens": MAX_TOKENS, "usage": {"include": True}}
         if temperature is not None:
             request["temperature"] = temperature
-        response = client.complete(request)
+        try:
+            response = client.complete(request)
+        except TimeoutError:
+            if not score_timeouts:
+                raise
+            timed_out = True
+            break
         usage.append(response.get("usage") or {})
         message = response["choices"][0]["message"]
         messages.append(message)  # as received, so reasoning fields survive
@@ -64,7 +75,7 @@ def run(env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = 
             if result.done:
                 done = True
                 break
-    return Rollout(episode=env.finish(answer), messages=messages, usage=usage)
+    return Rollout(episode=env.finish(answer), messages=messages, usage=usage, timed_out=timed_out)
 
 
 def run_anthropic(env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = False) -> Rollout:

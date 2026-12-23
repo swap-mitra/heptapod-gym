@@ -80,6 +80,27 @@ def test_temperature_is_sent_only_when_set(env):
         assert client.requests[0]["max_tokens"] == MAX_TOKENS
 
 
+class TimingOutClient(ScriptedClient):
+    """Plays its replies, then times out as Heptapod's client does on a read timeout."""
+
+    def complete(self, payload):
+        if not self.replies:
+            raise TimeoutError("timed out")
+        return super().complete(payload)
+
+
+def test_a_timeout_is_raised_unless_it_is_to_be_scored(env):
+    with pytest.raises(TimeoutError):
+        run(env, make_task("lookup", 0, 0), TimingOutClient([]), "scripted")
+
+
+def test_a_scored_timeout_fails_and_keeps_the_episode_so_far(env):
+    client = TimingOutClient([call("crm", '{"operation": "list_customers"}')])
+    rollout = run(env, make_task("lookup", 0, 0), client, "scripted", score_timeouts=True)
+    assert rollout.timed_out and not rollout.episode.score.success and rollout.episode.score.reward == 0.0
+    assert rollout.episode.turns == 1 and rollout.messages[-1]["role"] == "tool"
+
+
 class ScriptedAnthropic:
     """Stands in for anthropic.Anthropic: returns real SDK Message objects, never calls the API."""
 

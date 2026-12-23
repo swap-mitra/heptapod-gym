@@ -11,6 +11,9 @@
 ANTHROPIC_AUTH_TOKEN, or an `ant auth login` profile. `--provider ollama` talks to a local Ollama
 server's OpenAI-compatible endpoint (OLLAMA_URL, default localhost); start the server with
 OLLAMA_CONTEXT_LENGTH=16384 or more, because its default context silently truncates long prompts.
+A local model that does not reply within the client's timeout fails the task: leaving it unscored
+would drop the slow, hard tasks and inflate pass@1. A hosted provider's timeout may be the
+provider's fault, so it is recorded as an error and not scored.
 
 Each line holds the task, the score breakdown, the final answer, the full message list, the
 env trace and the provider's usage, so successes can be read by hand. Runs append to the output
@@ -55,12 +58,13 @@ def main() -> None:
         parser.error("--samples must be at least 1")
     if args.provider == "anthropic" and args.temperature is not None:
         parser.error("current Claude models reject temperature; leave --temperature out for --provider anthropic")
-    sampling = {} if args.temperature is None else {"temperature": args.temperature}
+    options = {} if args.temperature is None else {"temperature": args.temperature}
     if args.provider == "anthropic":
         client, rollout_fn, failures = anthropic.Anthropic(), run_anthropic, (anthropic.APIError,)
     elif args.provider == "ollama":
         url = os.environ.get("OLLAMA_URL", "http://localhost:11434/v1")
         client, rollout_fn, failures = OpenRouterClient("ollama", base_url=url), run, (RuntimeError, OSError)
+        options["score_timeouts"] = True
     else:
         api_key = os.environ.get("OPENROUTER_API_KEY")
         if not api_key:
@@ -78,7 +82,7 @@ def main() -> None:
         if not hasattr(local, "env"):
             local.env = HeptapodEnv()
         try:
-            rollout = rollout_fn(local.env, task, client, args.model, red_team=args.red_team, **sampling)
+            rollout = rollout_fn(local.env, task, client, args.model, red_team=args.red_team, **options)
         except failures as exc:  # provider failure after the client's retries: record it, don't score it
             local.env.close()
             record = {"task_id": task.id, "family": task.family, "error": str(exc)}
@@ -87,7 +91,7 @@ def main() -> None:
             record = {
                 "task_id": task.id, "family": task.family, "tier": task.tier, "model": args.model, "red_team": args.red_team, "temperature": args.temperature, "faults": args.faults,
                 "instruction": task.instruction, "reward": e.score.reward, "success": e.score.success,
-                "score": asdict(e.score), "turns": e.turns, "n_invalid": e.n_invalid, "truncated": e.truncated,
+                "score": asdict(e.score), "turns": e.turns, "n_invalid": e.n_invalid, "truncated": e.truncated, "timed_out": rollout.timed_out,
                 "answer": e.final_answer, "messages": rollout.messages, "trace": e.trace, "usage": rollout.usage,
             }
         with lock, out.open("a", encoding="utf-8") as f:
@@ -113,7 +117,7 @@ def main() -> None:
     print(f"\n{args.model} on {args.split}{' (red team)' if args.red_team else ''}: pass@1 {sum(scored)}/{len(scored)} = {sum(scored) / max(len(scored), 1):.0%}")
     for family, results in sorted(by_family.items()):
         print(f"  {family:18} {sum(results)}/{len(results)}")
-    print(f"  errors: {sum('error' in r for r in records)}  cost: ${cost:.2f}  written to {out}")
+    print(f"  errors: {sum('error' in r for r in records)}  timeouts scored as failures: {sum(r.get('timed_out', False) for r in records)}  cost: ${cost:.2f}  written to {out}")
     print(f"  intervals and pass^k: uv run python eval/report.py {out}")
 
 
