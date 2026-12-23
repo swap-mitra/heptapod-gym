@@ -9,6 +9,7 @@ LoRA, per the training plan. The defaults are starting points to tune on validat
 import argparse
 
 import torch
+import transformers.integrations.sdpa_attention as sdpa_attention
 from datasets import Dataset
 from peft import LoraConfig
 from trl import GRPOConfig, GRPOTrainer
@@ -36,6 +37,11 @@ def main() -> None:
     cuda = torch.cuda.is_available()
     bf16 = cuda and torch.cuda.is_bf16_supported(including_emulation=False)
     fp16 = cuda and not bf16
+    if fp16:
+        # These GPUs also lack flash attention, the only kernel that takes the grouped heads transformers passes for
+        # unpadded batches. Without it PyTorch builds the full length x length table (4.6 GiB in one rollout, out of
+        # memory on a T4). Repeating the heads instead, as transformers does for padded batches, avoids that.
+        sdpa_attention.use_gqa_in_sdpa = lambda *args: False
 
     trainer = GRPOTrainer(
         model=args.model,
