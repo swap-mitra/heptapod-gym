@@ -2,11 +2,13 @@
 
     uv run server &                                   # or the Docker image
     uv run --group train python train/grpo.py --model Qwen/Qwen3-4B-Instruct-2507 --max-steps 500
+    ... --task-file train-tasks.txt                 # only the tasks train/pick_tasks.py kept
 
 LoRA, per the training plan. The defaults are starting points to tune on validation, not results.
 """
 
 import argparse
+from pathlib import Path
 
 import torch
 import transformers.integrations.sdpa_attention as sdpa_attention
@@ -15,7 +17,7 @@ from peft import LoraConfig
 from trl import GRPOConfig, GRPOTrainer
 
 from heptapod_gym.env import MAX_TURNS
-from heptapod_gym.trl_env import HeptapodToolEnv, dataset, heptapod_reward
+from heptapod_gym.trl_env import HeptapodToolEnv, dataset, dataset_of, heptapod_reward
 
 
 def main() -> None:
@@ -23,6 +25,7 @@ def main() -> None:
     parser.add_argument("--model", required=True)
     parser.add_argument("--server", default="http://localhost:8000", help="a running Heptapod Gym server")
     parser.add_argument("--tasks", type=int, default=3000, help="train tasks, taken in split order")
+    parser.add_argument("--task-file", type=Path, help="train on these task ids instead, one per line")
     parser.add_argument("--max-steps", type=int, default=500)
     parser.add_argument("--num-generations", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=8, help="rollouts per device in one backward pass")
@@ -32,6 +35,7 @@ def main() -> None:
     parser.add_argument("--use-vllm", action="store_true")
     parser.add_argument("--output-dir", default="runs/grpo")
     args = parser.parse_args()
+    rows = dataset_of(args.task_file.read_text(encoding="utf-8").split()) if args.task_file else dataset("train", args.tasks)
 
     # Real runs use bf16. A T4 only emulates it, so it trains in fp16; without a GPU, only smoke tests of the wiring.
     cuda = torch.cuda.is_available()
@@ -46,7 +50,7 @@ def main() -> None:
     trainer = GRPOTrainer(
         model=args.model,
         reward_funcs=heptapod_reward,
-        train_dataset=Dataset.from_list(dataset("train", args.tasks)),
+        train_dataset=Dataset.from_list(rows),
         environment_factory=lambda: HeptapodToolEnv(args.server),
         peft_config=LoraConfig(r=16, lora_alpha=32, target_modules="all-linear", task_type="CAUSAL_LM"),
         args=GRPOConfig(

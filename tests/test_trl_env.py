@@ -12,7 +12,7 @@ from transformers.utils import get_json_schema
 from heptapod_gym.env import MAX_TURNS
 from heptapod_gym.server import app
 from heptapod_gym.tasks import task_by_id
-from heptapod_gym.trl_env import HeptapodToolEnv, dataset, heptapod_reward, heptapod_shaped_reward
+from heptapod_gym.trl_env import HeptapodToolEnv, dataset, dataset_of, heptapod_reward, heptapod_shaped_reward
 
 TASK = "write/0/10000"  # one CRM email update
 
@@ -80,6 +80,19 @@ def test_shaped_reward_credits_a_write_without_its_answer(env):
     expected = 1 / (len(task.expected_diff) + len(task.answer_facts))
     assert heptapod_shaped_reward(completions=[completion("Updated.")], environments=[env]) == [pytest.approx(expected)]
     assert heptapod_reward(completions=[completion("Updated.")], environments=[env]) == [0.0]
+
+
+def test_dataset_can_be_a_list_of_train_tasks():
+    rows = dataset("train", 30)
+    ids = [rows[7]["task_id"], rows[2]["task_id"]]
+    assert dataset_of(ids) == [rows[7], rows[2]]
+    assert dataset_of(ids[:1], faults="off") == [rows[7] | {"faults": "off"}]
+
+
+@pytest.mark.parametrize("task_id", ["lookup/0/10000", "lookup/2/0", "lookup/0/20000", "billing-lookup/0/30000", "lookup/9/0"])
+def test_a_task_list_refuses_anything_outside_train(task_id):
+    with pytest.raises(ValueError):
+        dataset_of(["lookup/0/1", task_id])
 
 
 def test_dataset_refuses_the_ood_split():

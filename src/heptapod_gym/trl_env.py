@@ -18,6 +18,7 @@ episode. This module does not import TRL.
 """
 
 import inspect
+from itertools import islice
 from typing import Any
 
 from adapters.crm import CrmAdapter
@@ -28,7 +29,8 @@ from agent.runtime import SYSTEM
 from heptapod_gym.client import HeptapodClient
 from heptapod_gym.env import ANSWER_RULE
 from heptapod_gym.server import HeptapodAction
-from heptapod_gym.tasks import set_faults, tasks
+from heptapod_gym.task import Task
+from heptapod_gym.tasks import SPLITS, allowed_templates, set_faults, task_by_id, tasks
 
 ADAPTERS = (CrmAdapter, TicketingAdapter, InventoryAdapter)
 JSON_TYPES = {"string": str, "integer": int, "number": float, "boolean": bool}
@@ -126,12 +128,24 @@ def dataset(split: str, n: int, faults: str = "default") -> list[dict[str, Any]]
     tools are the three training backends only."""
     if split == "ood":
         raise ValueError("the ood split is evaluation only; train on train")
-    system = SYSTEM + ANSWER_RULE
+    return [_row(task, faults) for task in islice(tasks(split), n)]
+
+
+def dataset_of(task_ids: list[str], faults: str = "default") -> list[dict[str, Any]]:
+    """The same rows for a chosen list of tasks (`train/pick_tasks.py`), in its order. ValueError
+    for anything outside the train split, held-out templates included: training on it would make
+    the evaluation worthless."""
     rows = []
-    for task in tasks(split):
-        if len(rows) == n:
-            break
-        set_faults(task, faults)  # rejects an unknown level before training starts
-        row = {"prompt": [{"role": "system", "content": system}, {"role": "user", "content": task.instruction}], "task_id": task.id}
-        rows.append(row if faults == "default" else row | {"faults": faults})
+    for task_id in task_ids:
+        task = task_by_id(task_id)
+        template = int(task_id.split("/")[1])
+        if task.ood or task.seed not in SPLITS["train"] or template not in allowed_templates("train", task.family):
+            raise ValueError(f"{task_id} is not a train task")
+        rows.append(_row(task, faults))
     return rows
+
+
+def _row(task: Task, faults: str) -> dict[str, Any]:
+    set_faults(task, faults)  # rejects an unknown level before training starts
+    row = {"prompt": [{"role": "system", "content": SYSTEM + ANSWER_RULE}, {"role": "user", "content": task.instruction}], "task_id": task.id}
+    return row if faults == "default" else row | {"faults": faults}
