@@ -1,0 +1,53 @@
+name: Pages
+
+# The landing page: site/ plus the demo GIF and its still from assets/. The page's own commands run
+# first, so a page whose commands are broken is never published.
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "assets/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the commands from the page
+        run: |
+          python3 - <<'EOF' | tee commands.sh
+          import html, re
+          page = open("site/index.html", encoding="utf-8").read()
+          block = re.search(r'<pre id="run">(.*?)</pre>', page, re.S).group(1)
+          print(html.unescape(re.sub(r"<[^>]+>", "", block)))
+          EOF
+      - run: bash -euo pipefail commands.sh | tee output.txt
+      - run: grep -q '"instruction"' output.txt
+      - run: curl -sf http://localhost:8000/health
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          cp -r site _site
+          cp assets/demo.gif assets/poster.png _site/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+      - id: deployment
+        uses: actions/deploy-pages@v4
