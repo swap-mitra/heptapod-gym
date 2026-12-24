@@ -3,6 +3,7 @@
     uv run server &                                   # or the Docker image
     uv run --group train python train/grpo.py --model Qwen/Qwen3-4B-Instruct-2507 --max-steps 500
     ... --task-file train-tasks.txt                 # only the tasks train/pick_tasks.py kept
+    ... --resume runs/grpo/checkpoint-100           # carry on a run that was cut off, same options as before
 
 LoRA, per the training plan. The defaults are starting points to tune on validation, not results.
 """
@@ -34,7 +35,11 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1e-5)
     parser.add_argument("--use-vllm", action="store_true")
     parser.add_argument("--output-dir", default="runs/grpo")
+    parser.add_argument("--save-steps", type=int, default=25, help="steps between checkpoints")
+    parser.add_argument("--resume", type=Path, help="a checkpoint-N folder to continue from; --max-steps stays the total")
     args = parser.parse_args()
+    if args.resume and not (args.resume / "trainer_state.json").is_file():
+        parser.error(f"{args.resume} is not a complete checkpoint")
     rows = dataset_of(args.task_file.read_text(encoding="utf-8").split()) if args.task_file else dataset("train", args.tasks)
 
     # Real runs use bf16. A T4 only emulates it, so it trains in fp16; without a GPU, only smoke tests of the wiring.
@@ -64,6 +69,7 @@ def main() -> None:
             max_tool_calling_iterations=MAX_TURNS,
             use_vllm=args.use_vllm,
             logging_steps=1,
+            save_steps=args.save_steps,
             report_to="none",
             model_init_kwargs={"dtype": torch.float16 if fp16 else torch.bfloat16},
             bf16=bf16,
@@ -71,7 +77,7 @@ def main() -> None:
             use_cpu=not cuda,
         ),
     )
-    trainer.train()
+    trainer.train(resume_from_checkpoint=str(args.resume) if args.resume else None)
     trainer.save_state()  # trainer_state.json: the metrics of every step
     trainer.save_model(args.output_dir)
 
