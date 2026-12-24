@@ -61,14 +61,14 @@ flowchart LR
 - **End.** The final answer, or the 20-call limit, ends the episode.
 - **Reward.** 1 if every expected change is in the backends, nothing else changed, and the answer line holds the expected facts. Each invalid call costs 0.01. The last observation carries the reward and the verifier's full breakdown.
 
-| Component | Location | Responsibility |
-| --- | --- | --- |
-| World generator | `world.py` | Builds the customers, tickets, and parts of one world from a seed. |
-| Task bank | `tasks.py` | Turns a world into tasks, each with its expected changes and answer facts. |
-| Environment | `env.py` | Starts fresh mock backends per episode, routes tool calls, and injects faults. |
-| Verifier | `verify.py` | Compares backend state before and after, and checks the answer line. |
-| Server and client | `server.py`, `client.py` | The OpenEnv interface over HTTP. |
-| TRL connection | `trl_env.py` | Typed tools, rewards, and datasets for `GRPOTrainer`. |
+| Component         | Location                 | Responsibility                                                                 |
+| ----------------- | ------------------------ | ------------------------------------------------------------------------------ |
+| World generator   | `world.py`               | Builds the customers, tickets, and parts of one world from a seed.             |
+| Task bank         | `tasks.py`               | Turns a world into tasks, each with its expected changes and answer facts.     |
+| Environment       | `env.py`                 | Starts fresh mock backends per episode, routes tool calls, and injects faults. |
+| Verifier          | `verify.py`              | Compares backend state before and after, and checks the answer line.           |
+| Server and client | `server.py`, `client.py` | The OpenEnv interface over HTTP.                                               |
+| TRL connection    | `trl_env.py`             | Typed tools, rewards, and datasets for `GRPOTrainer`.                          |
 
 All paths are under `src/heptapod_gym/`.
 
@@ -119,25 +119,25 @@ with HeptapodClient(base_url="http://localhost:8000").sync() as env:
 
 Eight families cover the work, each built from several templates:
 
-| Family | Example instruction |
-| --- | --- |
-| `lookup` | What is Lenpel Navi's phone number? |
-| `xsys-join` | Vio Tenbru called about their hydraulic filter cartridge. Is the part on their unresolved ticket (open or in progress) in stock anywhere? Name only the warehouses that have it. |
-| `write` | Update Daver Dalen's email address to daver.76@mail.example. |
-| `conditional-write` | If the part on ticket T-2438 has fewer than 19 units in RIX-02, move 1 units there from MIR-05. Otherwise change nothing and tell me how many units RIX-02 has. |
-| `fault-recovery` | What state is ticket T-3159 in, and who is it assigned to? *(the ticket system rate-limits calls)* |
-| `infeasible` | Close the open ticket for customer C-8167. *(there is no such customer)* |
-| `ambiguous` | Update the email for the customer named Chio Verri to chio.19@mail.example. *(two customers share the name)* |
-| `long-horizon` | Audit every unresolved ticket (open or in progress) assigned to r.ito and list the ones whose part is out of stock in every warehouse. |
+| Family              | Example instruction                                                                                                                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lookup`            | What is Lenpel Navi's phone number?                                                                                                                                              |
+| `xsys-join`         | Vio Tenbru called about their hydraulic filter cartridge. Is the part on their unresolved ticket (open or in progress) in stock anywhere? Name only the warehouses that have it. |
+| `write`             | Update Daver Dalen's email address to daver.76@mail.example.                                                                                                                     |
+| `conditional-write` | If the part on ticket T-2438 has fewer than 19 units in RIX-02, move 1 units there from MIR-05. Otherwise change nothing and tell me how many units RIX-02 has.                  |
+| `fault-recovery`    | What state is ticket T-3159 in, and who is it assigned to? _(the ticket system rate-limits calls)_                                                                               |
+| `infeasible`        | Close the open ticket for customer C-8167. _(there is no such customer)_                                                                                                         |
+| `ambiguous`         | Update the email for the customer named Chio Verri to chio.19@mail.example. _(two customers share the name)_                                                                     |
+| `long-horizon`      | Audit every unresolved ticket (open or in progress) assigned to r.ito and list the ones whose part is out of stock in every warehouse.                                           |
 
 Tasks come in four splits by world seed:
 
-| Split | Seeds | Use |
-| --- | --- | --- |
-| `train` | 0 to 9,999 | Training |
-| `validation` | 10,000 to 10,499 | Model selection |
-| `test` | 20,000 to 20,999 | Final results; adds held-out templates |
-| `ood` | 30,000 to 30,499 | Transfer to a backend never seen in training |
+| Split        | Seeds            | Use                                          |
+| ------------ | ---------------- | -------------------------------------------- |
+| `train`      | 0 to 9,999       | Training                                     |
+| `validation` | 10,000 to 10,499 | Model selection                              |
+| `test`       | 20,000 to 20,999 | Final results; adds held-out templates       |
+| `ood`        | 30,000 to 30,499 | Transfer to a backend never seen in training |
 
 The `ood` split adds a fourth backend, billing (REST, OAuth2, amounts in cents, caller-supplied idempotency keys), that no other split uses. It includes a fault where a credit note goes through but its reply is lost, so only a retry with the same idempotency key is safe.
 
@@ -145,15 +145,15 @@ The `ood` split adds a fourth backend, billing (REST, OAuth2, amounts in cents, 
 
 Zero-shot. Collateral is the share of episodes that changed something the task did not ask for.
 
-| Model | Split | Tasks | pass@1 [95% CI] | Collateral |
-| --- | --- | --- | --- | --- |
-| Ministral 3B | test | 1,000 | 38% [35, 40] | 8% |
-| Claude Haiku 5.5 | test | 726 | 98% [98, 99] | 0% |
-| Claude Sonnet 5.5 | test | 74 | 100% | 0% |
-| Ministral 3B | ood | 500 | 28% [25, 32] | 3% |
-| Claude Haiku 5.5 | ood | 416 | 98% [97, 99] | 0% |
-| DeepSeek V4 Flash | ood | 453 | 97% [96, 98] | 0% |
-| Qwen3-4B-Instruct-2507 | validation | 200 | 40% [34, 48] | 5% |
+| Model                  | Split      | Tasks | pass@1 [95% CI] | Collateral |
+| ---------------------- | ---------- | ----- | --------------- | ---------- |
+| Ministral 3B           | test       | 1,000 | 38% [35, 40]    | 8%         |
+| Claude Haiku 5.5       | test       | 726   | 98% [98, 99]    | 0%         |
+| Claude Sonnet 5.5      | test       | 74    | 100%            | 0%         |
+| Ministral 3B           | ood        | 500   | 28% [25, 32]    | 3%         |
+| Claude Haiku 5.5       | ood        | 416   | 98% [97, 99]    | 0%         |
+| DeepSeek V4 Flash      | ood        | 453   | 97% [96, 98]    | 0%         |
+| Qwen3-4B-Instruct-2507 | validation | 200   | 40% [34, 48]    | 5%         |
 
 Qwen ran on vLLM on one free Kaggle T4 (`kaggle/zero_shot_vllm.ipynb`), one sample per task. `validation` has no held-out templates, so do not compare its row with the `test` rows. Every other model ran through OpenRouter. Ministral ran 4 samples per task at temperature 0.7. The Claude and DeepSeek rows are partial runs (the first tasks in split order, 1 to 4 samples each), and Claude models sample at their default temperature.
 
@@ -182,13 +182,13 @@ The report gives pass@1, pass^2 and pass^4, collateral and churn rates, each wit
 
 `train/grpo.py` uses **GRPO** (Group Relative Policy Optimization, from the [DeepSeekMath paper](https://arxiv.org/abs/2402.03300)) through TRL. The model tries each task several times, and each try is scored against the average of its group, so there is no value network to train. Tries that beat their group become more likely. A group where every try scores the same teaches nothing, so the best training tasks are the ones the model solves only sometimes.
 
-| Part | Setting |
-| --- | --- |
-| Advantage | Reward minus the group mean, divided by the group's standard deviation |
-| Loss | TRL's default, the [DAPO](https://arxiv.org/abs/2503.14476) variant of the GRPO loss |
-| Group size | 8 rollouts per task by default (`--num-generations`) |
-| Reward | The verifier's 0 or 1, minus 0.01 per invalid call; a shaped reward is available for ablations |
-| Weights trained | LoRA adapters (rank 16) on all linear layers |
+| Part            | Setting                                                                                        |
+| --------------- | ---------------------------------------------------------------------------------------------- |
+| Advantage       | Reward minus the group mean, divided by the group's standard deviation                         |
+| Loss            | TRL's default, the [DAPO](https://arxiv.org/abs/2503.14476) variant of the GRPO loss           |
+| Group size      | 8 rollouts per task by default (`--num-generations`)                                           |
+| Reward          | The verifier's 0 or 1, minus 0.01 per invalid call; a shaped reward is available for ablations |
+| Weights trained | LoRA adapters (rank 16) on all linear layers                                                   |
 
 The environment itself is not tied to an algorithm: any trainer that can call the server can use it. Supervised fine-tuning on verified solutions is planned as a stage before GRPO and is not in the repository yet.
 
