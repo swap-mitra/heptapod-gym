@@ -15,6 +15,8 @@ and one answer line, not the transcript, so claiming success without doing the w
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Tasks](#tasks) · [Baselines](#baselines) · [Contributing](CONTRIBUTING.md)
 
+<img src="assets/demo.gif" alt="Two rollouts of one stock-transfer task. The first adds two units to one warehouse, never removes them from the other, answers done and gets reward 0. The second makes both changes, gives the same answer and gets reward 1. A GRPO update then trains the policy on the difference." width="720">
+
 </div>
 
 ## Contents
@@ -175,6 +177,22 @@ The report gives pass@1, pass^2 and pass^4, collateral and churn rates, each wit
 `.github/workflows/baselines.yml` runs the API baselines on GitHub Actions on demand.
 
 ## Train
+
+### Algorithm
+
+`train/grpo.py` uses **GRPO** (Group Relative Policy Optimization, from the [DeepSeekMath paper](https://arxiv.org/abs/2402.03300)) through TRL. The model tries each task several times, and each try is scored against the average of its group, so there is no value network to train. Tries that beat their group become more likely. A group where every try scores the same teaches nothing, so the best training tasks are the ones the model solves only sometimes.
+
+| Part | Setting |
+| --- | --- |
+| Advantage | Reward minus the group mean, divided by the group's standard deviation |
+| Loss | TRL's default, the [DAPO](https://arxiv.org/abs/2503.14476) variant of the GRPO loss |
+| Group size | 8 rollouts per task by default (`--num-generations`) |
+| Reward | The verifier's 0 or 1, minus 0.01 per invalid call; a shaped reward is available for ablations |
+| Weights trained | LoRA adapters (rank 16) on all linear layers |
+
+The environment itself is not tied to an algorithm: any trainer that can call the server can use it. Supervised fine-tuning on verified solutions is planned as a stage before GRPO and is not in the repository yet.
+
+### Integrations
 
 - **TRL.** `train/grpo.py` trains a policy with `GRPOTrainer`'s `environment_factory` (`heptapod_gym.trl_env`). Install the extra dependencies with `uv sync --group train`.
 - **verifiers** (Prime Intellect's Environments Hub). `hub/` packages the environment as a verifiers taskset over a running server, with the same tasks in the same order as `eval/run.py`. It is its own uv project, because verifiers runs on Linux only.
