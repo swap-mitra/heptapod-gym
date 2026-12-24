@@ -27,6 +27,7 @@ eval/run.py     # pass@1 by family over a split; JSONL to results/ (gitignored)
 train/grpo.py   # LoRA GRPO with TRL (uv group `train`)
 hub/            # own uv project: verifiers taskset for Prime Intellect's Environments Hub (Linux only)
 spike/          # week-0 tool-route spike
+site/           # landing page (GitHub Pages, https://swap-mitra.github.io/heptapod-gym/); its facts must match the README (tests/test_site.py)
 ```
 
 ## Commands

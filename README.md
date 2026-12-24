@@ -13,7 +13,7 @@ and one answer line, not the transcript, so claiming success without doing the w
 [![Docker image](https://img.shields.io/badge/image-ghcr.io-2496ED?logo=docker&logoColor=white)](https://github.com/swap-mitra/heptapod-gym/pkgs/container/heptapod-gym)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Tasks](#tasks) · [Baselines](#baselines) · [Contributing](CONTRIBUTING.md)
+[Website](https://swap-mitra.github.io/heptapod-gym/) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Tasks](#tasks) · [Baselines](#baselines) · [Contributing](CONTRIBUTING.md)
 
 <img src="assets/demo.gif" alt="Two rollouts of one stock-transfer task. The first adds two units to one warehouse, never removes them from the other, answers done and gets reward 0. The second makes both changes, gives the same answer and gets reward 1. A GRPO update then trains the policy on the difference." width="720">
 
