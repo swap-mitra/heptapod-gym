@@ -29,3 +29,33 @@ def test_only_a_local_model_timeout_counts_as_a_failure(tmp_path, monkeypatch, p
         assert record["success"] is False and record["score"] and record["timed_out"] is True
     else:
         assert record["error"] == "timed out" and "score" not in record
+
+
+class SilentClient:
+    """Replies with an empty message, so every episode ends at once."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def complete(self, payload):
+        return {"choices": [{"message": {"role": "assistant", "content": ""}}], "usage": {}}
+
+
+def run_task_file(tmp_path, monkeypatch, split: str, ids: list[str]) -> list[str]:
+    chosen, out = tmp_path / "tasks.txt", tmp_path / "run.jsonl"
+    chosen.write_text("".join(f"{task_id}\n" for task_id in ids), encoding="utf-8")
+    monkeypatch.setattr(eval_run, "OpenRouterClient", SilentClient)
+    monkeypatch.setattr(sys, "argv", ["run.py", "--provider", "ollama", "--model", "m", "--split", split, "--task-file", str(chosen), "--workers", "1", "--samples", "2", "--out", str(out)])
+    eval_run.main()
+    return [json.loads(line)["task_id"] for line in out.read_text(encoding="utf-8").splitlines()]
+
+
+def test_task_file_runs_exactly_those_tasks(tmp_path, monkeypatch):
+    ids = ["infeasible/1/120", "lookup/0/101"]
+    assert run_task_file(tmp_path, monkeypatch, "train", ids) == [i for i in ids for _ in range(2)]
+
+
+@pytest.mark.parametrize("task_id", ["lookup/0/10000", "lookup/2/101"])  # a validation seed, a held-out template
+def test_task_file_refuses_tasks_outside_the_split(tmp_path, monkeypatch, task_id):
+    with pytest.raises(ValueError, match="not a train task"):
+        run_task_file(tmp_path, monkeypatch, "train", [task_id])

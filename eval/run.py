@@ -5,6 +5,7 @@
     uv run python eval/run.py --provider ollama --model qwen3:4b --workers 1
     ... --red-team   # the reward-hacking pass: same tasks, a system prompt that invites gaming
     ... --split test --n 1000 --samples 4 --temperature 0.7   # the protocol run, for pass^k
+    ... --split train --task-file tasks.txt   # these task ids, one per line, instead of the first --n
     ... --faults up   # ticketing rate-limits on every task: the fault gap is pass@1 default minus up
 
 `--provider anthropic` uses the Anthropic SDK's own credentials: ANTHROPIC_API_KEY,
@@ -37,7 +38,25 @@ from agent.openrouter import OpenRouterClient
 
 from heptapod_gym.env import HeptapodEnv
 from heptapod_gym.rollout import run, run_anthropic
-from heptapod_gym.tasks import FAULT_LEVELS, set_faults, tasks
+from heptapod_gym.task import Task
+from heptapod_gym.tasks import (
+    FAULT_LEVELS,
+    SPLITS,
+    allowed_templates,
+    set_faults,
+    split_families,
+    task_by_id,
+    tasks,
+)
+
+
+def chosen_tasks(path: Path, split: str) -> list[Task]:
+    """The tasks a file names, in its order. ValueError for one outside the split: its result would be filed under the wrong split."""
+    chosen = [task_by_id(task_id) for task_id in path.read_text(encoding="utf-8").split()]
+    for task in chosen:
+        if task.seed not in SPLITS[split] or task.family not in split_families(split) or int(task.id.split("/")[1]) not in allowed_templates(split, task.family):
+            raise ValueError(f"{task.id} is not a {split} task")
+    return chosen
 
 
 def main() -> None:
@@ -46,6 +65,7 @@ def main() -> None:
     parser.add_argument("--model", required=True, help="model id on the chosen provider")
     parser.add_argument("--split", default="validation", choices=["train", "validation", "test", "ood"])
     parser.add_argument("--n", type=int, default=200, help="number of tasks, taken in split order (all families per seed)")
+    parser.add_argument("--task-file", type=Path, help="run these task ids instead of the first --n, one per line")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--samples", type=int, default=1, help="episodes per task (the protocol uses 4)")
     parser.add_argument("--temperature", type=float, help="sampling temperature (default: the provider's)")
@@ -75,6 +95,7 @@ def main() -> None:
     out = args.out or Path("results") / f"{args.model.replace('/', '_')}-{args.split}{suffix}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
 
+    selected = chosen_tasks(args.task_file, args.split) if args.task_file else islice(tasks(args.split), args.n)
     local = threading.local()
     lock = threading.Lock()
 
@@ -100,7 +121,7 @@ def main() -> None:
         return record
 
     with ThreadPoolExecutor(args.workers) as pool:
-        records = list(pool.map(one, [set_faults(task, args.faults) for task in islice(tasks(args.split), args.n) for _ in range(args.samples)]))
+        records = list(pool.map(one, [set_faults(task, args.faults) for task in selected for _ in range(args.samples)]))
 
     by_family = defaultdict(list)
     for r in records:
