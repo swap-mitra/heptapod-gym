@@ -196,7 +196,7 @@ The environment itself is not tied to an algorithm: any trainer that can call th
 
 - **TRL.** `train/grpo.py` trains a policy with `GRPOTrainer`'s `environment_factory` (`heptapod_gym.trl_env`). Install the extra dependencies with `uv sync --group train`.
 - **verifiers** (Prime Intellect's Environments Hub). `hub/` packages the environment as a verifiers taskset over a running server, with the same tasks in the same order as `eval/run.py`. It is its own uv project, because verifiers runs on Linux only.
-- **Picking tasks.** `train/pick_tasks.py` keeps the train tasks a model solves only sometimes, from an `eval/run.py --split train --samples 4` run; `kaggle/pick_tasks.ipynb` does both on a free T4. Train on the list with `train/grpo.py --task-file`.
+- **Picking tasks.** `train/pick_tasks.py` keeps the train tasks a model solves only sometimes, from an `eval/run.py --split train --samples 4` run; `kaggle/pick_tasks.ipynb` does both on a free T4, with the newest checkpoint of the last training run. To try chosen tasks instead of the first ones, give `eval/run.py` a `--task-file`. Train on the list with `train/grpo.py --task-file`.
 - **Long runs.** `train/grpo.py` saves a checkpoint every 25 steps, and `--resume <checkpoint folder>` continues a run that was cut off. `kaggle/grpo_train.ipynb` runs 500 steps on a free T4, on the 106 tasks picked for Qwen3-4B, and continues across sessions.
 - **Free GPUs.** `kaggle/grpo_smoke.ipynb` runs 10 GRPO steps with Qwen3-4B on one free Kaggle T4, in about 8 minutes. It checks that training runs; it is too short to improve the model.
 
