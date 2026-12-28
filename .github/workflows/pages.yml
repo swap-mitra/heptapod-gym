@@ -48,6 +48,6 @@ jobs:
           cp -r site _site
           cp assets/demo.gif assets/poster.png _site/
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
       - id: deployment
         uses: actions/deploy-pages@v4
