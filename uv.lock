@@ -989,7 +989,7 @@ train = [
 [package.metadata]
 requires-dist = [
     { name = "heptapod", extras = ["mocks"], git = "https://github.com/swap-mitra/heptapod?rev=721dbdf3dbe9057754b6df2aece19fd8cb028e8b" },
-    { name = "openenv", specifier = "==1.0.0" },
+    { name = "openenv", specifier = "==1.2.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -1846,7 +1846,7 @@ wheels = [
 
 [[package]]
 name = "openenv"
-version = "1.0.0"
+version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
@@ -1868,9 +1868,9 @@ dependencies = [
     { name = "uvicorn" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9b/da/8081e7af37486f3b4cfa90d77942af2f34eea7b6db63fa8410c077d223e9/openenv-1.0.0.tar.gz", hash = "sha256:cedc05024fe326468b8cd69f97f42b004463dbf8457396f775830684b1dd404e", size = 780641, upload-time = "2026-12-10T06:37:38.052Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/17/b4/4236e808b65d78834f2ff9c9b5d9ebd3bcff5c0248d780ae8fb5b7b7612b/openenv-1.2.0.tar.gz", hash = "sha256:d73d5485545b2ad13321685c3dd774cc1fef792901ad4711d31ac1566a3b8c4c", size = 786013, upload-time = "2026-12-24T07:01:09.14Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8f/06/b802d2dc893d97dd580479ac2473091602a722afe983a33e3bcddcf74c3a/openenv-1.0.0-py3-none-any.whl", hash = "sha256:a5075408c55416fcf2b4a1f6383fe9e3878c467c1ccd69051e712360f286156b", size = 904446, upload-time = "2026-12-10T06:37:36.743Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/37/5d028d52e5a2fa2bae256eedb4730024743e4a22c30a55371c8d5d1e7be0/openenv-1.2.0-py3-none-any.whl", hash = "sha256:15f6255a0053a4b96b2cd1668adc57018a1b600a17f9a04e5fb2e17f128a3b90", size = 910158, upload-time = "2026-12-24T07:01:07.576Z" },
 ]
 
 [[package]]
