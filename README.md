@@ -13,7 +13,7 @@ and one answer line, not the transcript, so claiming success without doing the w
 [![Docker image](https://img.shields.io/badge/image-ghcr.io-2496ED?logo=docker&logoColor=white)](https://github.com/swap-mitra/heptapod-gym/pkgs/container/heptapod-gym)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-[Website](https://swap-mitra.github.io/heptapod-gym/) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Tasks](#tasks) · [Baselines](#baselines) · [Contributing](CONTRIBUTING.md)
+[Website](https://swap-mitra.github.io/heptapod-gym/) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Tasks](#tasks) · [Baselines](#baselines) · [Training results](#training-results) · [Contributing](CONTRIBUTING.md)
 
 <img src="assets/demo.gif" alt="Two rollouts of one stock-transfer task. The first adds two units to one warehouse, never removes them from the other, answers done and gets reward 0. The second makes both changes, gives the same answer and gets reward 1. A GRPO update then trains the policy on the difference." width="720">
 
@@ -27,6 +27,7 @@ and one answer line, not the transcript, so claiming success without doing the w
 - [Quick start](#quick-start)
 - [Tasks](#tasks)
 - [Baselines](#baselines)
+- [Training results](#training-results)
 - [Evaluate a model](#evaluate-a-model)
 - [Train](#train)
 - [Development](#development)
@@ -157,6 +158,22 @@ Zero-shot. Collateral is the share of episodes that changed something the task d
 
 Qwen ran on vLLM on one free Kaggle T4 (`kaggle/zero_shot_vllm.ipynb`), one sample per task. `validation` has no held-out templates, so do not compare its row with the `test` rows. Every other model ran through OpenRouter. Ministral ran 4 samples per task at temperature 0.7. The Claude and DeepSeek rows are partial runs (the first tasks in split order, 1 to 4 samples each), and Claude models sample at their default temperature.
 
+## Training results
+
+Qwen3-4B-Instruct-2507, trained in this environment on free Kaggle GPUs: 275 steps of GRPO, then supervised fine-tuning (SFT) on runs the verifier scored 1.
+
+| Split           | Tasks | Base pass@1  | Trained pass@1   | Gain [95% CI]        | Collateral, base to trained |
+| --------------- | ----- | ------------ | ---------------- | -------------------- | --------------------------- |
+| `test`          | 1,000 | 46% [42, 49] | **80%** [77, 82] | +33.9 [+31.0, +36.9] | 4% to 8%                    |
+| `ood` (billing) | 500   | 53% [49, 58] | **73%** [69, 77] | +19.2 [+14.8, +23.8] | 0% to 9%                    |
+
+- **It carries over to a new system.** Billing was never used in training, and the model still gained 19 points there.
+- **It carries over to new requests.** On `test`, held-out templates went from 53% to 72%, and templates that were in training from 39% to 86%.
+- **Everyday work is solid.** `lookup` and `write` reached 100% on `test`, from 62% and 50%, and `fault-recovery` 98%.
+- **Both stages helped.** On the 200 `validation` tasks, GRPO took the model from 40% to 72%, and SFT to 86%. GRPO alone was not run on `test` or `ood`.
+
+Both models ran once per task at temperature 0.7 with replies capped at 4,096 tokens, so there is no pass^k. `test` and `ood` were scored once, after every training choice was fixed. Collateral rose on both splits; see [Known limits](#known-limits).
+
 ## Evaluate a model
 
 Run a model over a split (OpenRouter, Anthropic or a local Ollama server):
@@ -190,7 +207,7 @@ The report gives pass@1, pass^2 and pass^4, collateral and churn rates, each wit
 | Reward          | The verifier's 0 or 1, minus 0.01 per invalid call; a shaped reward is available for ablations |
 | Weights trained | LoRA adapters (rank 16) on all linear layers                                                   |
 
-The environment itself is not tied to an algorithm: any trainer that can call the server can use it. Supervised fine-tuning on verified solutions is planned as a stage before GRPO and is not in the repository yet.
+The environment itself is not tied to an algorithm: any trainer that can call the server can use it. `train/sft.py` adds supervised fine-tuning on verified solutions, for tasks the model never gets right by itself (see [Integrations](#integrations)).
 
 ### Integrations
 
@@ -219,7 +236,7 @@ openenv validate .          # Linux only: builds the image and replays validatio
 ```
 src/heptapod_gym/  environment, task bank, verifier, server, client, TRL connection
 eval/              run a model over a split, build the results table
-train/             GRPO training with TRL
+train/             GRPO and SFT training, task picking
 kaggle/            notebooks for free Kaggle GPUs
 hub/               the environment as a verifiers taskset
 server/            Dockerfile and OpenEnv app entry point
@@ -229,10 +246,12 @@ tests/             the test suite, including red-team cases for the verifier
 
 ## Project status
 
-The environment, the verifier, and the API baselines are done. Training has only been checked end to end over 10 steps, so there is no trained-model result yet.
+The environment, the verifier, the API baselines, and a first [trained model](#training-results) are done. Next is teaching the model to stop when a request cannot be done as asked.
 
-Known limits:
+### Known limits
 
+- The trained model does not always stop when it should. SFT fixed the two cases it was trained on (0 wrong edits in 56 `test` tasks), but on held-out templates wrong edits rose from 13 to 73 of 446 tasks. For example, it stops when asked to change the email of a name two customers share, yet changes both when asked for the phone number. On billing, when a credit is more than the balance, it issues a smaller one.
+- Long tasks stay hard for the trained model: `long-horizon` went from 3% to 36%, and one of its held-out templates was never solved.
 - One `long-horizon` template, "assign every open ticket", can ask for more writes than the 20-call limit allows. In the `test` split that is 46 of its 1,000 tasks, none of them among the first 1,000 test tasks used for the baselines.
 - An `infeasible` task about an unknown customer name can be passed by guessing a wrong customer id and answering "not found", without searching for the name.
 
