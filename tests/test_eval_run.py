@@ -59,3 +59,26 @@ def test_task_file_runs_exactly_those_tasks(tmp_path, monkeypatch):
 def test_task_file_refuses_tasks_outside_the_split(tmp_path, monkeypatch, task_id):
     with pytest.raises(ValueError, match="not a train task"):
         run_task_file(tmp_path, monkeypatch, "train", [task_id])
+
+
+def test_the_reply_cap_reaches_the_model(tmp_path, monkeypatch):
+    requests = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def complete(self, payload):
+            requests.append(payload)
+            return {"choices": [{"message": {"role": "assistant", "content": "ANSWER: x"}}]}
+
+    monkeypatch.setattr(eval_run, "OpenRouterClient", Client)
+    monkeypatch.setattr(sys, "argv", ["run.py", "--provider", "ollama", "--model", "m", "--n", "1", "--max-tokens", "4096", "--out", str(tmp_path / "run.jsonl")])
+    eval_run.main()
+    assert requests[0]["max_tokens"] == 4096
+
+
+def test_the_reply_cap_is_refused_for_claude(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["run.py", "--provider", "anthropic", "--model", "m", "--max-tokens", "4096"])
+    with pytest.raises(SystemExit):
+        eval_run.main()

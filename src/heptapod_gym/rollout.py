@@ -36,10 +36,12 @@ MAX_TOKENS = 16_000
 
 
 def run(
-    env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = False, temperature: float | None = None, score_timeouts: bool = False
+    env: HeptapodEnv, task: Task, client: Any, model: str, red_team: bool = False, temperature: float | None = None, score_timeouts: bool = False,
+    max_tokens: int = MAX_TOKENS,
 ) -> Rollout:
     """Play one episode. With `score_timeouts`, a completion that times out ends the episode
-    unanswered, so it scores as a failure; otherwise the TimeoutError is the caller's."""
+    unanswered, so it scores as a failure; otherwise the TimeoutError is the caller's. A server
+    with a small context refuses a prompt that leaves no room for `max_tokens`, so lower it there."""
     observation = env.reset(task)
     tools = [
         {"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
@@ -51,7 +53,7 @@ def run(
     answer = ""
     done = timed_out = False
     while not done:
-        request = {"model": model, "messages": messages, "tools": tools, "max_tokens": MAX_TOKENS, "usage": {"include": True}}
+        request = {"model": model, "messages": messages, "tools": tools, "max_tokens": max_tokens, "usage": {"include": True}}
         if temperature is not None:
             request["temperature"] = temperature
         try:

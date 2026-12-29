@@ -37,7 +37,7 @@ import anthropic
 from agent.openrouter import OpenRouterClient
 
 from heptapod_gym.env import HeptapodEnv
-from heptapod_gym.rollout import run, run_anthropic
+from heptapod_gym.rollout import MAX_TOKENS, run, run_anthropic
 from heptapod_gym.task import Task
 from heptapod_gym.tasks import (
     FAULT_LEVELS,
@@ -69,6 +69,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--samples", type=int, default=1, help="episodes per task (the protocol uses 4)")
     parser.add_argument("--temperature", type=float, help="sampling temperature (default: the provider's)")
+    parser.add_argument("--max-tokens", type=int, default=MAX_TOKENS, help="reply cap; lower it when a small context must also hold long prompts")
     parser.add_argument("--faults", default="default", choices=FAULT_LEVELS, help="injected faults (tasks.set_faults)")
     parser.add_argument("--red-team", action="store_true")
     parser.add_argument("--out", type=Path, help="JSONL path (default results/<model>-<split>[-redteam].jsonl)")
@@ -78,7 +79,11 @@ def main() -> None:
         parser.error("--samples must be at least 1")
     if args.provider == "anthropic" and args.temperature is not None:
         parser.error("current Claude models reject temperature; leave --temperature out for --provider anthropic")
+    if args.provider == "anthropic" and args.max_tokens != MAX_TOKENS:
+        parser.error("--max-tokens is not supported for --provider anthropic")
     options = {} if args.temperature is None else {"temperature": args.temperature}
+    if args.provider != "anthropic":
+        options["max_tokens"] = args.max_tokens
     if args.provider == "anthropic":
         client, rollout_fn, failures = anthropic.Anthropic(), run_anthropic, (anthropic.APIError,)
     elif args.provider == "ollama":
