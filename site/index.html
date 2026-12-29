@@ -88,7 +88,8 @@ p { margin: 0; max-width: 68ch; }
 .start-note { padding: 10px 18px; border-top: 3px solid var(--lcd-ink); font-size: 0.95rem; max-width: none; }
 
 section { padding: clamp(48px, 9vh, 96px) var(--gutter); border-top: var(--rule); }
-section > h2, section > p { text-align: center; margin-inline: auto; }
+section > h2, section > h3, section > p { text-align: center; margin-inline: auto; }
+section > h3 { font-size: 1.6rem; margin: 64px 0 14px; }
 .lede { font-size: clamp(1.1rem, 1.5vw, 1.3rem); max-width: 60ch; }
 .film { margin: 28px 0 0; border: var(--rule); background: var(--plate-hi); }
 .film img { display: block; width: 100%; height: auto; }
@@ -116,8 +117,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 26px
   .start-keys { padding: 12px 12px 17px; gap: 10px; }
   .start-keys .key { padding: 0 11px; font-size: 0.68rem; letter-spacing: 0.06em; }
   .start-keys #copy { min-width: 0; flex: 1; padding: 0 4px; letter-spacing: 0; }
-  th, td { padding: 10px 8px; font-size: 0.86rem; }
-  td:first-child { white-space: normal; }
+  th, td { padding: 10px 6px; font-size: 0.8rem; white-space: normal; }
   .panels { padding: 14px 12px; }
   .steps { grid-template-columns: minmax(0, 1fr); }
 }
@@ -177,13 +177,25 @@ footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 26px
     <li><i aria-hidden="true">01</i><h3>Act</h3><p>The model gets a task and up to 20 tool calls across a CRM, a ticketing system, and an inventory service.</p></li>
     <li><i aria-hidden="true">02</i><h3>Verify</h3><p>Plain Python compares every system before and after, and reads one answer line. No model judges the result.</p></li>
     <li><i aria-hidden="true">03</i><h3>Reward</h3><p>1 if every expected change is there, nothing else changed, and the answer is right. Otherwise 0. Each invalid call costs 0.01.</p></li>
-    <li><i aria-hidden="true">04</i><h3>Train</h3><p>GRPO compares several tries at the same task, so the model learns from what the better ones did.</p></li>
+    <li><i aria-hidden="true">04</i><h3>Train</h3><p>GRPO compares several tries at the same task, so the model learns from what the better ones did. Supervised fine-tuning covers tasks it never gets right.</p></li>
   </ol>
 </section>
 
 <section id="results">
-  <h2>Before any training</h2>
-  <p class="lede">Frontier models nearly solve it. Small models do not, and that gap is what training is for.</p>
+  <h2>From 46% to 80% on unseen tasks</h2>
+  <p class="lede">Qwen3-4B, trained in this environment on free Kaggle GPUs. It also gained 19 points on a billing system it had never used.</p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Training results">
+    <table>
+      <thead><tr><th scope="col">Split</th><th scope="col">Tasks</th><th scope="col">Base pass@1</th><th scope="col">Trained pass@1</th><th scope="col">Gain [95% CI]</th><th scope="col">Collateral, base to trained</th></tr></thead>
+      <tbody>
+        <tr><td>test</td><td>1,000</td><td>46% [42, 49]</td><td><strong>80%</strong> [77, 82]</td><td>+33.9 [+31.0, +36.9]</td><td>4% to 8%</td></tr>
+        <tr><td>ood (billing)</td><td>500</td><td>53% [49, 58]</td><td><strong>73%</strong> [69, 77]</td><td>+19.2 [+14.8, +23.8]</td><td>0% to 9%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">Trained with 275 steps of GRPO, then supervised fine-tuning on runs the verifier scored 1. Collateral is the share of episodes that changed something the task did not ask for. It rose with training; the README has <a href="https://github.com/swap-mitra/heptapod-gym#training-results">the full results</a> and <a href="https://github.com/swap-mitra/heptapod-gym#known-limits">the known limits</a>.</p>
+  <h3>Before any training</h3>
+  <p>Frontier models nearly solve it. Small models do not, and that gap is what training is for.</p>
   <div class="scroll" tabindex="0" role="region" aria-label="Zero-shot baselines">
     <table>
       <thead><tr><th scope="col">Model</th><th scope="col">Split</th><th scope="col">Tasks</th><th scope="col">pass@1 [95% CI]</th><th scope="col">Collateral</th></tr></thead>
@@ -198,8 +210,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 26px
       </tbody>
     </table>
   </div>
-  <p class="note">Collateral is the share of episodes that changed something the task did not ask for. The ood split adds a billing system never seen in training. The Claude and DeepSeek rows are partial runs, and the validation row cannot be compared with the test rows. <a href="https://github.com/swap-mitra/heptapod-gym#baselines">How these were run</a>.</p>
-  <p class="note"><strong>There is no trained-model result yet.</strong> Training has only been checked end to end over 10 steps.</p>
+  <p class="note">The ood split adds a billing system never seen in training. The Claude and DeepSeek rows are partial runs, and the validation row cannot be compared with the test rows. <a href="https://github.com/swap-mitra/heptapod-gym#baselines">How these were run</a>.</p>
 </section>
 </main>
 

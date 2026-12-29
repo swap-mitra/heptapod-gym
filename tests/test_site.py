@@ -59,12 +59,16 @@ def page(html) -> Page:
     return Page(html)
 
 
-def test_baselines_equal_the_readme(page):
+def readme_table(heading: str) -> list[list[str]]:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    section = readme.split("## Baselines\n")[1].split("\n## ")[0]
-    table = [[cell.strip() for cell in line.strip("|").split("|")] for line in section.splitlines() if line.startswith("|")]
+    section = readme.split(f"## {heading}\n")[1].split("\n## ")[0]
+    table = [[cell.strip() for cell in re.sub(r"[*`]", "", line).strip("|").split("|")] for line in section.splitlines() if line.startswith("|")]
     assert len(table) > 2
-    assert page.rows == [table[0], *table[2:]]
+    return [table[0], *table[2:]]
+
+
+def test_results_equal_the_readme(page):
+    assert page.rows == readme_table("Training results") + readme_table("Baselines")
 
 
 def test_start_box(page):
